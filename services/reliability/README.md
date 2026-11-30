@@ -84,8 +84,11 @@ otherwise recorded without touching the documents. `FALLBACK_ENABLED_CATEGORIES`
    `<document_guid>:sweep<n>`; after `SWEEPER_MAX_REPUBLISH` re-publishes for the stage,
    `MANUAL_REVIEW` (no decision: a stall is not a business failure);
 2. **stuck driver evaluations** -- open and `WAITING` (or `STALE`) with no document still in flight
-   and nothing moving for `STAGE_SLA_DRIVER_MINUTES` (the lost-update race): `WAITING -> STALE` and a
-   `driver-decision` signal to the driver's session; the orchestrator takes `STALE -> READY`;
+   and nothing moving for `STAGE_SLA_DRIVER_MINUTES` (default 720, 12 hours: the daily poll limit
+   can spread a driver's DMERs over several days; Bicep `stageSlaDriverMinutes`): `WAITING -> STALE`
+   and a `driver-decision` signal to the driver's session; the orchestrator takes `STALE -> READY`.
+   After `SWEEPER_MAX_REPUBLISH` re-signals (about 2 days) the batch goes to `MANUAL_REVIEW` with
+   error outcomes to Intake;
 3. **outbox backlog** -- `PENDING` rows past `OUTBOX_BACKLOG_SLA_MINUTES`, rows with
    `OUTBOX_ATTEMPT_ALERT`+ attempts, and `FAILED` rows: logged at ERROR for the alert.
 

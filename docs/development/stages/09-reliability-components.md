@@ -134,10 +134,15 @@ evaluates.
   `UNKNOWN` / `UNKNOWN_STALLED`, never a decision.
 - **Stuck evaluations** are open `WAITING`/`STALE` evaluations with no document still before
   `RULES_APPLIED`, whose last activity (the newer of the last Mercury check and the documents' last
-  update) is past the SLA: `WAITING -> STALE` and one `driver-decision` signal to the driver's
-  session; the Driver Orchestrator already takes `STALE -> READY`. `STALE -> READY` is therefore
-  the orchestrator's move, not the sweeper's. Bounded by `SWEEPER_MAX_REPUBLISH` too; past it the
-  evaluation is left `STALE` and logged at ERROR.
+  update) is past the driver SLA (`STAGE_SLA_DRIVER_MINUTES`, default **12 hours**): `WAITING ->
+  STALE` and one `driver-decision` signal to the driver's session; the Driver Orchestrator already
+  takes `STALE -> READY`. `STALE -> READY` is therefore the orchestrator's move, not the sweeper's.
+  Bounded by `SWEEPER_MAX_REPUBLISH` too; past it the batch is given up: its waiting documents go
+  to `MANUAL_REVIEW` with an error outcome to Intake, the evaluation is closed, and it is logged at
+  ERROR -- about 2 days after the batch stopped moving at 12 hours. The driver SLA is long on
+  purpose (2026-11-30): with the daily poll limit a driver's DMERs can be claimed on different
+  days, and each one's own signal decides the batch when it arrives. The cost is that a lost last
+  signal waits up to 12 hours to be re-sent.
 - **Outbox backlog** is counted (pending past `OUTBOX_BACKLOG_SLA_MINUTES`, `OUTBOX_ATTEMPT_ALERT`+
   attempts, `FAILED`) and logged at ERROR when non-zero; nothing is written.
 - Records commit before messages are sent; a failed send is retried by the next sweep after the SLA.
@@ -211,7 +216,8 @@ different triggers — a sweeper-detected stall vs. a drained dead-letter messag
 | `OUTBOX_BATCH_SIZE` | Small batches — bounded by Mercury's unconfirmed concurrency limit (question M-10). |
 | `OUTBOX_MAX_ATTEMPTS` / backoff schedule | |
 | `SWEEPER_SCHEDULE` | NCRONTAB, default every 15 minutes. |
-| `STAGE_SLA_INGEST_MINUTES` / `_EXTRACT_` / `_NORMALIZE_` / `_DRIVER_` | Per-stage SLA thresholds that define "stalled" (default 30) — set once question I-14 (target time to AI-processed queue) is answered precisely. |
+| `STAGE_SLA_INGEST_MINUTES` / `_EXTRACT_` / `_NORMALIZE_` | Per-stage SLA thresholds that define "stalled" (default 30; Bicep `stageSlaMinutes`) — set once question I-14 (target time to AI-processed queue) is answered precisely. |
+| `STAGE_SLA_DRIVER_MINUTES` | How long a driver's batch may wait with nothing moving before it is re-signalled (default 720, 12 hours; Bicep `stageSlaDriverMinutes`). The give-up comes after `SWEEPER_MAX_REPUBLISH` re-signals, about 2 days. |
 | `SWEEPER_MAX_REPUBLISH` | Re-publishes per document and stage before `MANUAL_REVIEW` (default 3). |
 | `OUTBOX_BACKLOG_SLA_MINUTES` / `OUTBOX_ATTEMPT_ALERT` | Outbox backlog alert thresholds (defaults 60, 5). |
 | `BLOB_ACCOUNT_URL` / `EXTRACTED_DMER_CONTAINER` | The pipeline data storage account and `extracted-dmer`: when `add_driver` fails for good, the publisher reads the form's driver details (licence, first name, surname) from `combined.json` for the outcome's note. Read-only, container-scoped. Unset: the note goes without them. |

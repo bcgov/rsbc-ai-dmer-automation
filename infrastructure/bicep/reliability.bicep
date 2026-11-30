@@ -145,9 +145,13 @@ param sweeperEnabled bool = false
 @description('NCRONTAB schedule for the ReconciliationSweeper (default: every 15 minutes).')
 param sweeperSchedule string = '0 */15 * * * *'
 
-@description('Minutes a document may sit in a stage before the sweeper re-publishes it (question I-14: placeholder until answered). One value for the ingest, extraction and normalization stages and the driver evaluation.')
+@description('Minutes a document may sit in a stage before the sweeper re-publishes it (question I-14: placeholder until answered). One value for the ingest, extraction and normalization stages; the driver evaluation has its own (stageSlaDriverMinutes).')
 @minValue(1)
 param stageSlaMinutes int = 30
+
+@description('Minutes a driver\'s batch may wait in WAITING with nothing moving before the sweeper re-signals it; it gives up after sweeperMaxRepublish re-signals (about 2 days at 720). Long because the daily poll limit can spread a driver\'s DMERs over several days.')
+@minValue(1)
+param stageSlaDriverMinutes int = 720
 
 @description('Re-publishes per document and stage before the sweeper routes it to MANUAL_REVIEW.')
 @minValue(0)
@@ -274,7 +278,7 @@ var appSettings = {
   STAGE_SLA_INGEST_MINUTES: string(stageSlaMinutes)
   STAGE_SLA_EXTRACT_MINUTES: string(stageSlaMinutes)
   STAGE_SLA_NORMALIZE_MINUTES: string(stageSlaMinutes)
-  STAGE_SLA_DRIVER_MINUTES: string(stageSlaMinutes)
+  STAGE_SLA_DRIVER_MINUTES: string(stageSlaDriverMinutes)
   SWEEPER_MAX_REPUBLISH: string(sweeperMaxRepublish)
   'AzureWebJobs.DailyReconciliation.Disabled': reconciliationEnabled ? 'false' : 'true'
   RECONCILIATION_SCHEDULE: reconciliationSchedule

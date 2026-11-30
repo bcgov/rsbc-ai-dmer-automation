@@ -97,7 +97,11 @@ class SweeperSettings:
             PipelineStage.NORMALIZE: timedelta(minutes=30),
         }
     )
-    driver_sla: timedelta = timedelta(minutes=30)
+    # How long a driver's batch may wait with nothing moving before it is
+    # re-signalled. Long: with the daily poll limit a driver's DMERs can be
+    # claimed on different days, and each one's own signal decides the batch.
+    # Gives up after max_republish re-signals: about 2 days at 12 hours.
+    driver_sla: timedelta = timedelta(hours=12)
     max_republish: int = 3  # per document and stage
     batch_size: int = 50
     outbox_pending_sla: timedelta = timedelta(hours=1)

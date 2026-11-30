@@ -89,6 +89,9 @@
     "stageSlaMinutes": {
       "value": 30
     },
+    "stageSlaDriverMinutes": {
+      "value": 720
+    },
     "sweeperMaxRepublish": {
       "value": 3
     },

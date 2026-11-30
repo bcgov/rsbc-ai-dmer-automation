@@ -30,8 +30,9 @@ pytestmark = pytest.mark.skipif(
 _MIGRATIONS = Path(__file__).resolve().parents[4] / "database/migrations"
 _SCHEMA = sorted(_MIGRATIONS.glob("V*.sql"), key=lambda path: int(path.name[1:5]))
 NOW = datetime(2026, 10, 19, 12, tzinfo=UTC)
-OLD = NOW - timedelta(hours=1)  # past the 30-minute SLA
-SETTINGS = SweeperSettings(max_republish=2)
+OLD = NOW - timedelta(hours=1)  # past the 30-minute SLAs below
+# The driver SLA defaults to 12 hours; these tests use 30 minutes, like the stages.
+SETTINGS = SweeperSettings(max_republish=2, driver_sla=timedelta(minutes=30))
 
 
 @asynccontextmanager

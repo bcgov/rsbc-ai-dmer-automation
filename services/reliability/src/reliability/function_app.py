@@ -230,7 +230,7 @@ def sweeper_settings() -> SweeperSettings:
             PipelineStage.EXTRACT: _minutes("STAGE_SLA_EXTRACT_MINUTES", 30),
             PipelineStage.NORMALIZE: _minutes("STAGE_SLA_NORMALIZE_MINUTES", 30),
         },
-        driver_sla=_minutes("STAGE_SLA_DRIVER_MINUTES", 30),
+        driver_sla=_minutes("STAGE_SLA_DRIVER_MINUTES", 720),
         max_republish=_int("SWEEPER_MAX_REPUBLISH", 3),
         batch_size=_int("SWEEPER_BATCH_SIZE", 50),
         outbox_pending_sla=_minutes("OUTBOX_BACKLOG_SLA_MINUTES", 60),
