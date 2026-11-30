@@ -14,9 +14,14 @@ from dmer_common.db.driver_lookup import (
     unidentified_driver_comment,
 )
 from dmer_common.form_driver import (
+    FORM_LICENCE_DIFFERS,
+    FORM_NAME_MISSING,
+    FORM_SURNAME_DIFFERS,
     FormDriver,
+    fill_names_from_form,
     form_driver_from_combined,
     form_driver_note,
+    names_complete,
     read_form_driver,
 )
 
@@ -193,3 +198,97 @@ def test_without_the_form_the_driver_lookup_comment_keeps_the_licence_read():
 def test_without_any_details_the_driver_lookup_comment_has_the_reason_only():
     comment = unidentified_driver_comment(DRIVER_NOT_FOUND, None)
     assert comment.endswith(MANUAL_REVIEW_REASONS[DRIVER_NOT_FOUND])
+
+
+def test_trailing_punctuation_is_dropped_from_the_forms_values():
+    # A surname read as "Doe." ended the note "surname Doe..".
+    details = form_driver_from_combined(
+        {"fields": {"first_name": "Jo,", "last_name": "Doe."}}
+    )
+    assert details == FormDriver(first_name="Jo", last_name="Doe")
+    assert form_driver_note(FormDriver(last_name="Doe.")) == (
+        "Driver details as read from the DMER form: surname Doe."
+    )
+
+
+# A MAP_DRIVER payload: the driver matched from the form's licence, as
+# Mercury holds it.
+MAP_DRIVER = {
+    "document_guid": "g-1",
+    "licence_number": "01234567",
+    "first_name": None,
+    "last_name": "Doe",
+}
+
+
+def test_both_names_are_taken_from_the_form_when_mercury_lacks_the_first_name():
+    fill = fill_names_from_form(
+        MAP_DRIVER, FormDriver(licence="1234567", first_name="Jo", last_name="DOE")
+    )
+    assert fill.filled == ("first_name", "last_name") and fill.skipped is None
+    # As a pair: Mercury's surname is replaced by the form's.
+    assert fill.payload == {
+        **MAP_DRIVER,
+        "first_name": "Jo",
+        "last_name": "DOE",
+        "names_from_form": ["first_name", "last_name"],
+    }
+    assert names_complete(fill.payload)
+
+
+@pytest.mark.parametrize(
+    "mercury",
+    [(None, None), ("Jo", None), (" ", "")],
+    ids=["neither", "no-surname", "blank"],
+)
+def test_both_names_are_taken_whichever_name_mercury_lacks(mercury):
+    first_name, last_name = mercury
+    fill = fill_names_from_form(
+        {**MAP_DRIVER, "first_name": first_name, "last_name": last_name},
+        FormDriver(first_name="Jo", last_name="Doe"),  # no licence read: allowed
+    )
+    assert fill.filled == ("first_name", "last_name")
+    assert (fill.payload["first_name"], fill.payload["last_name"]) == ("Jo", "Doe")
+
+
+@pytest.mark.parametrize("surname", ["doe", "DOE", "Doé", "D'oe", " Doe "], ids=str)
+def test_the_surnames_match_ignoring_case_accents_and_punctuation(surname):
+    fill = fill_names_from_form(
+        MAP_DRIVER, FormDriver(first_name="Jo", last_name=surname)
+    )
+    assert fill.filled == ("first_name", "last_name")
+
+
+@pytest.mark.parametrize(
+    "form,reason",
+    [
+        (FormDriver(first_name="Jo", last_name="Smith"), FORM_SURNAME_DIFFERS),
+        (
+            FormDriver(licence="7654321", first_name="Jo", last_name="Doe"),
+            FORM_LICENCE_DIFFERS,
+        ),
+        (
+            FormDriver(licence="unreadable", first_name="Jo", last_name="Doe"),
+            FORM_LICENCE_DIFFERS,
+        ),
+        (FormDriver(licence="1234567"), FORM_NAME_MISSING),
+        # Both names are needed from the form: one alone is not taken.
+        (FormDriver(first_name="Jo"), FORM_NAME_MISSING),
+        (FormDriver(last_name="Doe"), FORM_NAME_MISSING),
+        (
+            FormDriver(first_name="J0hn 5", last_name="Doe"),
+            FORM_NAME_MISSING,
+        ),  # misread
+        (FormDriver(first_name="...", last_name="Doe"), FORM_NAME_MISSING),
+    ],
+)
+def test_nothing_is_taken_from_a_form_that_disagrees_or_lacks_a_name(form, reason):
+    fill = fill_names_from_form(MAP_DRIVER, form)
+    assert fill.payload == MAP_DRIVER
+    assert (fill.filled, fill.skipped) == ((), reason)
+
+
+def test_nothing_changes_when_mercury_has_both_names():
+    complete = {**MAP_DRIVER, "first_name": "Joanne"}
+    fill = fill_names_from_form(complete, FormDriver(first_name="Jo", last_name="Doe"))
+    assert fill.payload == complete and fill.filled == () and fill.skipped is None

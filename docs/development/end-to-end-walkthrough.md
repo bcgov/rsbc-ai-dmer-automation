@@ -296,6 +296,11 @@ Team - DIP Adjudicators 100000005 · `aiDpsPriority` Regular 100000000, Urgent/ 
   "dmerId": "<documentRecordId>" }
 ```
 Response `{"resultMessage", "driverOpenCase": {"caseId", "caseTitle", "caseType", "dmerStatus"}}`.
+When Mercury's record of the driver has no first name or no surname, the publisher takes **both**
+names from the form (`combined.json`) if the form's licence and surname agree with Mercury's and
+the form gives both; the comment then adds "The driver's first name and surname were taken from the
+DMER form, as Mercury's driver record did not have both." Otherwise the link fails
+([S14c](#s14c-add_driver-fails-for-good)).
 
 **W3 — Give the DMER a case: `POST dmers/{documentRecordId}/add_case`** (`case_link.py`)
 

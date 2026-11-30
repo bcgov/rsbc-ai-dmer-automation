@@ -161,7 +161,19 @@ fields — `document_guid`, `outcome_code`, `decided_by`, `comment`, and for a d
 ```
 
 The licence and names are the matched Mercury driver's (`driver` table), carried on the
-`MAP_DRIVER` outbox row (PII: database only, never logs); `dateOfBirth` is not sent. Mercury links
+`MAP_DRIVER` outbox row (PII: database only, never logs); `dateOfBirth` is not sent.
+
+**When Mercury's record has no first name or no surname** (2026-11-30): `add_driver` needs both,
+so before sending `MAP_DRIVER` the publisher takes **both** names from the form, as read in the
+extraction's `combined.json` (`dmer_common.form_driver.fill_names_from_form`), replacing the one
+Mercury has: the two names always come from the same source. When Mercury has both, nothing
+changes. Nothing is taken — and the link fails as before (below) — when the form's licence differs
+from the driver's, when Mercury has a surname and the form's differs (compared without case,
+accents, spaces or punctuation), or when the form lacks a usable first name or surname (no letters,
+or digits in it). The names taken are saved on the row with `names_from_form`, so a retry sends the
+same ones, and `add_driver`'s `comments` adds "The driver's first name and surname were taken from
+the DMER form, as Mercury's driver record did not have both." The publisher logs whether the names
+were taken (field names only) or why not. Mercury links
 the driver (or creates one if it doesn't exist — the pipeline only sends drivers Mercury already
 holds) and answers `{"resultMessage", "driverOpenCase": {"caseId", "caseTitle", "caseType",
 "dmerStatus"}}`, kept as the row's `mercury_response`. Mercury's error shape

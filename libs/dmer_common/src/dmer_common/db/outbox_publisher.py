@@ -26,6 +26,13 @@ See docs/development/stages/09-reliability-components.md (architecture v2.1
    good: the outcome goes as usual, the error added to its notes
    (``case_error``), and the document stays ``POSTING`` with the ``FAILED``
    row for a person. While either is being retried, the outcome waits.
+   Before ``MAP_DRIVER`` is sent, when Mercury's record of the driver lacks
+   a first name or surname, both names are taken from the form
+   (``combined.json``) if the form's licence and surname agree with
+   Mercury's -- saved on the row with
+   ``names_from_form``, and ``add_driver``'s comment says so
+   (:func:`dmer_common.form_driver.fill_names_from_form`). Without it the
+   link fails as before (Mercury needs both names).
    Once ``MAP_DRIVER`` is sent, ``add_driver``'s answer about the driver's
    active case (``driverOpenCase``) is saved on the document's ``CREATE_CASE``
    row (``driver_linked``, ``driver_open_case``), which decides the case.
@@ -52,6 +59,7 @@ from typing import Any
 from sqlalchemy import and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..form_driver import FormDriver, fill_names_from_form, names_complete
 from ..mercury_client import MercuryClient, MercuryWriteError
 from ..telemetry import get_logger
 from .dmer_document import dmer_document
@@ -267,6 +275,42 @@ async def _form_driver_extra(
     return {"form_driver_note": note} if note else {}
 
 
+async def _with_form_names(
+    engine: AsyncEngine,
+    row: ClaimedRow,
+    reader: Callable[[str], FormDriver] | None,
+    document_id: str,
+) -> ClaimedRow:
+    """A ``MAP_DRIVER`` *row* missing a name, with both names taken from the
+    form when it agrees with Mercury's record (saved on the row, so a retry
+    sends the same names). Unchanged without a reader, when the form can't be
+    read, or when it disagrees -- the pre-check then fails the link as
+    before. Never raises; logs field names and reasons, never values."""
+    if reader is None or names_complete(row.payload):
+        return row
+    try:
+        form = await asyncio.to_thread(reader, document_id)
+    except Exception as exc:  # noqa: BLE001 - the link fails as before
+        _log.warning(
+            "outbox: unable to read the form's driver names",
+            extra={"document_id": document_id, "error": type(exc).__name__},
+        )
+        return row
+    fill = fill_names_from_form(row.payload, form or FormDriver())
+    if not fill.filled:
+        _log.info(
+            "outbox: driver names not taken from the form",
+            extra={"document_id": document_id, "reason": fill.skipped},
+        )
+        return row
+    _log.info(
+        "outbox: driver names taken from the form",
+        extra={"document_id": document_id, "names": list(fill.filled)},
+    )
+    extra = {k: fill.payload[k] for k in (*fill.filled, "names_from_form")}
+    return await _with_payload(engine, row, extra)
+
+
 async def _with_payload(
     engine: AsyncEngine, row: ClaimedRow, extra: dict[str, Any]
 ) -> ClaimedRow:
@@ -391,13 +435,20 @@ async def publish_due(
     settings: PublisherSettings | None = None,
     clock: Callable[[], datetime],
     form_driver_note: Callable[[str], str] | None = None,
+    form_driver: Callable[[str], FormDriver] | None = None,
 ) -> PublishSummary:
     """One publisher run: claim, send in order, record, roll up.
 
     *form_driver_note*: document id -> the driver's details as read from the
     form (:func:`dmer_common.form_driver.form_driver_note`), added to the
     outcome's notes when ``add_driver`` fails for good. Without it the
-    outcome goes with the error alone."""
+    outcome goes with the error alone.
+
+    *form_driver*: document id -> the driver's details as read from the form
+    (:func:`dmer_common.form_driver.read_form_driver`), for a ``MAP_DRIVER``
+    whose Mercury record lacks a name (both names are then taken from the
+    form). Without it no name is taken from the
+    form."""
     settings = settings or PublisherSettings()
     summary = PublishSummary()
     claimed = await claim_due(engine, now=clock(), settings=settings)
@@ -406,6 +457,8 @@ async def publish_due(
         queue = list(rows)
         while queue:
             row = queue.pop(0)
+            if row.operation == OutboxOperation.MAP_DRIVER.value:
+                row = await _with_form_names(engine, row, form_driver, document_id)
             log = {
                 "document_id": document_id,
                 "operation": row.operation,

@@ -20,6 +20,7 @@ from dmer_common.db.mercury_outbox import (
     queue_outbox_rows,
 )
 from dmer_common.db.outbox_publisher import PublisherSettings, claim_due, publish_due
+from dmer_common.form_driver import FormDriver
 from dmer_common.mercury_client import MercuryWriteError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -85,9 +86,12 @@ async def database():
         await engine.dispose()
 
 
-async def _decided_batch(engine, *, duplicate=False, proposed_driver=False):
+async def _decided_batch(
+    engine, *, duplicate=False, proposed_driver=False, names=("FAKE", "DRIVER")
+):
     """A DECIDED evaluation with two POSTING documents and their outbox rows
-    (the second a rejected duplicate when *duplicate*). Returns ids."""
+    (the second a rejected duplicate when *duplicate*; the proposed driver's
+    first name and surname as Mercury holds them, *names*). Returns ids."""
     async with engine.begin() as conn:
         driver_key = str(
             await _scalar(
@@ -142,9 +146,7 @@ async def _decided_batch(engine, *, duplicate=False, proposed_driver=False):
                 proposed_driver=proposed_driver,
                 proposed_mercury_driver_id="D7" if proposed_driver else None,
                 proposed_driver_details=(
-                    ProposedDriver("01234567", "FAKE", "DRIVER")
-                    if proposed_driver
-                    else None
+                    ProposedDriver("01234567", *names) if proposed_driver else None
                 ),
             )
         await queue_outbox_rows(conn, rows, now=T0)
@@ -299,6 +301,105 @@ def test_a_failed_driver_link_adds_the_forms_driver_details_to_the_outcome():
                     .all()
                 )
             assert {p["form_driver_note"] for p in saved} == {FORM_NOTE}
+
+    asyncio.run(run())
+
+
+async def _map_driver_payloads(engine):
+    async with engine.connect() as conn:
+        return (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT payload FROM mercury_outbox "
+                        "WHERE operation = 'MAP_DRIVER'"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+def test_a_name_mercury_lacks_is_taken_from_the_form_for_add_driver():
+    # Mercury's record of the driver matched from the form's licence has no
+    # first name: both names are taken from the form, saved on the row, and sent.
+    async def run():
+        async with database() as engine:
+            await _decided_batch(engine, proposed_driver=True, names=(None, "DRIVER"))
+            mercury = FakeMercury()
+            read_for = []
+
+            def reader(document_id):
+                read_for.append(document_id)
+                return FormDriver(
+                    licence="1234567", first_name="Jo.", last_name="Driver"
+                )
+
+            summary = await publish_due(
+                engine, mercury, settings=SETTINGS, clock=Clock(), form_driver=reader
+            )
+            sent = [p for op, p in mercury.payloads if op == "MAP_DRIVER"]
+            assert len(sent) == 2 and len(read_for) == 2
+            for payload in sent:
+                # Both names from the form, as a pair (Mercury's surname replaced).
+                assert (payload["first_name"], payload["last_name"]) == ("Jo", "Driver")
+                assert payload["names_from_form"] == ["first_name", "last_name"]
+            saved = await _map_driver_payloads(engine)
+            assert all(
+                p["names_from_form"] == ["first_name", "last_name"] for p in saved
+            )
+            assert summary.failed == 0 and summary.documents_completed == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        FormDriver(licence="1234567", first_name="Jo", last_name="Smith"),
+        FormDriver(licence="7654321", first_name="Jo", last_name="Driver"),
+        FormDriver(licence="1234567"),
+        FormDriver(licence="1234567", first_name="Jo"),
+    ],
+    ids=["other-surname", "other-licence", "no-names", "no-surname"],
+)
+def test_no_name_is_taken_from_a_form_that_disagrees_or_has_none(form):
+    async def run():
+        async with database() as engine:
+            await _decided_batch(engine, proposed_driver=True, names=(None, "DRIVER"))
+            mercury = FakeMercury()
+            await publish_due(
+                engine,
+                mercury,
+                settings=SETTINGS,
+                clock=Clock(),
+                form_driver=lambda document_id: form,
+            )
+            sent = [p for op, p in mercury.payloads if op == "MAP_DRIVER"]
+            assert sent and all(
+                p["first_name"] is None and "names_from_form" not in p for p in sent
+            )
+
+    asyncio.run(run())
+
+
+def test_the_form_is_not_read_when_mercury_has_both_names():
+    async def run():
+        async with database() as engine:
+            await _decided_batch(engine, proposed_driver=True)
+            read_for = []
+            await publish_due(
+                engine,
+                FakeMercury(),
+                settings=SETTINGS,
+                clock=Clock(),
+                form_driver=lambda document_id: read_for.append(document_id),
+            )
+            assert read_for == []
+            assert all(
+                "names_from_form" not in p for p in await _map_driver_payloads(engine)
+            )
 
     asyncio.run(run())
 

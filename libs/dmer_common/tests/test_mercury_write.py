@@ -279,6 +279,31 @@ def test_map_driver_posts_add_driver_and_returns_the_open_case():
     }
 
 
+@pytest.mark.parametrize(
+    "names_from_form,comment",
+    [
+        (
+            ["first_name", "last_name"],
+            (
+                "Driver linked by the AI from the licence number read on the DMER. "
+                "The driver's first name and surname were taken from the DMER form, "
+                "as Mercury's driver record did not have both."
+            ),
+        ),
+    ],
+)
+def test_add_driver_says_which_names_came_from_the_form(names_from_form, comment):
+    http = FakeHttp((200, OPEN_CASE))
+    _client(http).send_outbox(
+        "MAP_DRIVER",
+        {**MAP_DRIVER_PAYLOAD, "names_from_form": names_from_form},
+        "dec-1:MAP_DRIVER",
+    )
+    ((_, _, _, body),) = http.calls
+    assert body["comments"] == comment
+    assert "names_from_form" not in body
+
+
 @pytest.mark.parametrize("missing", ["licence_number", "first_name", "last_name"])
 def test_map_driver_without_the_drivers_details_is_a_permanent_failure(missing):
     http = FakeHttp()

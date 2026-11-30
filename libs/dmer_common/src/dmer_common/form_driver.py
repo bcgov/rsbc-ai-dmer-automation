@@ -12,18 +12,22 @@ Used by:
 - Driver Lookup's fallback (licence unreadable, driver not found, more than
   one driver) -- :func:`dmer_common.db.driver_lookup.unidentified_driver_comment`;
 - the Outbox Publisher when ``add_driver`` fails for good -- the outcome's
-  ``form_driver_note`` (:func:`dmer_common.mercury_client.ai_status.ai_status_request`).
+  ``form_driver_note`` (:func:`dmer_common.mercury_client.ai_status.ai_status_request`);
+- the Outbox Publisher before ``add_driver``, when Mercury's record of the
+  driver matched from the form's licence has no first name or no surname:
+  both names are taken from the form (:func:`fill_names_from_form`).
 
 Read best effort: a missing or unreadable ``combined.json`` leaves the line
 out of the note; it never stops the note being sent.
 
-PII: the values go only into the note sent to Mercury (and so into its outbox
-row, like the rest of the note) -- never into logs.
+PII: the values go only to Mercury (the note, or ``add_driver``) and so into
+the outbox row -- never into logs.
 """
 
 from __future__ import annotations
 
 import json
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -53,10 +57,12 @@ class FormDriver:
 
 
 def _clean(value: Any) -> str | None:
+    """Whitespace collapsed, cut to a readable length, and trailing
+    punctuation dropped (a form read as "Doe." would end the note "Doe..")."""
     if value is None:
         return None
-    text = " ".join(str(value).split())[:_MAX_VALUE_LENGTH].strip()
-    return text or None
+    text = " ".join(str(value).split())[:_MAX_VALUE_LENGTH].strip().rstrip(".,;:")
+    return text.strip() or None
 
 
 def form_driver_from_combined(content: bytes | str | dict[str, Any]) -> FormDriver:
@@ -105,13 +111,91 @@ def form_driver_note(details: FormDriver | None) -> str:
     8-digit form (as the pipeline looked it up), anything else as read."""
     if details is None:
         return ""
-    licence = normalize_licence(details.licence) or details.licence
+    licence = normalize_licence(details.licence) or _clean(details.licence)
+    first_name, last_name = _clean(details.first_name), _clean(details.last_name)
     parts = [
         f"licence {licence}" if licence else "",
-        f"first name {details.first_name}" if details.first_name else "",
-        f"surname {details.last_name}" if details.last_name else "",
+        f"first name {first_name}" if first_name else "",
+        f"surname {last_name}" if last_name else "",
     ]
     parts = [p for p in parts if p]
     if not parts:
         return ""
     return f"{FORM_DRIVER_NOTE_PREFIX}: {', '.join(parts)}."
+
+
+# MAP_DRIVER payload keys for the driver's names, and how a note names them.
+NAME_KEYS: Final = ("first_name", "last_name")
+NAME_LABELS: Final = {"first_name": "first name", "last_name": "surname"}
+# Why no name was taken from the form (logged; no values).
+FORM_LICENCE_DIFFERS: Final = "form_licence_differs"
+FORM_SURNAME_DIFFERS: Final = "form_surname_differs"
+FORM_NAME_MISSING: Final = "form_name_missing"  # no usable first name or surname
+
+
+@dataclass(frozen=True)
+class NameFill:
+    """The ``MAP_DRIVER`` payload with the names taken from the form.
+
+    *filled*: the payload keys whose value came from the form -- both names,
+    or none (also listed in the payload as ``names_from_form``). *skipped*:
+    why nothing was taken, when a name was missing (a code, never a value)."""
+
+    payload: dict[str, Any]
+    filled: tuple[str, ...] = ()
+    skipped: str | None = None
+
+
+def _name_key(value: str) -> str:
+    """A name compared without case, accents, spaces or punctuation."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(c for c in decomposed if c.isalpha()).casefold()
+
+
+def _usable_name(value: str | None) -> str | None:
+    """*value* as a name: at least one letter and no digits (a misread field
+    otherwise)."""
+    name = _clean(value)
+    if not name or any(c.isdigit() for c in name) or not _name_key(name):
+        return None
+    return name
+
+
+def names_complete(payload: dict[str, Any]) -> bool:
+    """The ``MAP_DRIVER`` payload has both names."""
+    return all(str(payload.get(k) or "").strip() for k in NAME_KEYS)
+
+
+def fill_names_from_form(payload: dict[str, Any], form: FormDriver) -> NameFill:
+    """Take the driver's names from the form when Mercury's record lacks one.
+
+    For ``MAP_DRIVER`` (``add_driver``) only: the driver was matched from the
+    licence read on the form, and Mercury's record of it has no first name or
+    no surname. Then **both** names are taken from the form, as a pair (a
+    first name from the form never goes with Mercury's surname). When Mercury
+    has both, nothing changes. Nothing is taken when the form shows a
+    different licence, or a surname different from Mercury's (a misread, or
+    another person), or lacks a usable first name or surname.
+    """
+    if names_complete(payload):
+        return NameFill(payload)
+    licence = normalize_licence(str(payload.get("licence_number") or ""))
+    if form.licence and normalize_licence(form.licence) != licence:
+        return NameFill(payload, skipped=FORM_LICENCE_DIFFERS)
+    mercury_surname = str(payload.get("last_name") or "").strip()
+    form_names = {
+        "first_name": _usable_name(form.first_name),
+        "last_name": _usable_name(form.last_name),
+    }
+    form_surname = form_names["last_name"]
+    if (
+        mercury_surname
+        and form_surname
+        and (_name_key(mercury_surname) != _name_key(form_surname))
+    ):
+        return NameFill(payload, skipped=FORM_SURNAME_DIFFERS)
+    if not all(form_names.values()):
+        return NameFill(payload, skipped=FORM_NAME_MISSING)
+    return NameFill(
+        {**payload, **form_names, "names_from_form": list(NAME_KEYS)}, NAME_KEYS
+    )

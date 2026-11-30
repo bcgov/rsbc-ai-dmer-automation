@@ -85,10 +85,12 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def form_driver_note_reader():
+def form_driver_reader():
     """document id -> the driver's details as read from the form's
-    ``combined.json`` (for the note when ``add_driver`` fails), or None
-    without ``BLOB_ACCOUNT_URL`` -- the note then goes without them."""
+    ``combined.json`` (:class:`dmer_common.form_driver.FormDriver`), or None
+    without ``BLOB_ACCOUNT_URL`` or a blob client -- the publisher then does
+    without them. Used for the names ``add_driver`` lacks and for the note
+    when it fails."""
     account_url = os.environ.get("BLOB_ACCOUNT_URL", "").strip()
     if not account_url:
         return None
@@ -102,7 +104,17 @@ def form_driver_note_reader():
             extra={"error": type(exc).__name__},
         )
         return None
-    return lambda document_id: form_driver_note(read_form_driver(blob, document_id))
+    return lambda document_id: read_form_driver(blob, document_id)
+
+
+def form_driver_note_reader():
+    """document id -> the driver's details as read from the form's
+    ``combined.json`` (for the note when ``add_driver`` fails), or None
+    without ``BLOB_ACCOUNT_URL`` -- the note then goes without them."""
+    reader = form_driver_reader()
+    if reader is None:
+        return None
+    return lambda document_id: form_driver_note(reader(document_id))
 
 
 async def run_publisher(
@@ -110,6 +122,7 @@ async def run_publisher(
     engine_factory=get_async_engine,
     client: MercuryClient | None = None,
     form_driver_note_reader=form_driver_note_reader,
+    form_driver_reader=form_driver_reader,
 ) -> PublishSummary:
     """One publisher run with a fresh engine (disposed afterwards)."""
     engine = await engine_factory()
@@ -120,6 +133,7 @@ async def run_publisher(
             settings=publisher_settings(),
             clock=_now,
             form_driver_note=form_driver_note_reader(),
+            form_driver=form_driver_reader(),
         )
     finally:
         await engine.dispose()

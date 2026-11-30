@@ -220,7 +220,7 @@ different triggers — a sweeper-detected stall vs. a drained dead-letter messag
 | `STAGE_SLA_DRIVER_MINUTES` | How long a driver's batch may wait with nothing moving before it is re-signalled (default 720, 12 hours; Bicep `stageSlaDriverMinutes`). The give-up comes after `SWEEPER_MAX_REPUBLISH` re-signals, about 2 days. |
 | `SWEEPER_MAX_REPUBLISH` | Re-publishes per document and stage before `MANUAL_REVIEW` (default 3). |
 | `OUTBOX_BACKLOG_SLA_MINUTES` / `OUTBOX_ATTEMPT_ALERT` | Outbox backlog alert thresholds (defaults 60, 5). |
-| `BLOB_ACCOUNT_URL` / `EXTRACTED_DMER_CONTAINER` | The pipeline data storage account and `extracted-dmer`: when `add_driver` fails for good, the publisher reads the form's driver details (licence, first name, surname) from `combined.json` for the outcome's note. Read-only, container-scoped. Unset: the note goes without them. |
+| `BLOB_ACCOUNT_URL` / `EXTRACTED_DMER_CONTAINER` | The pipeline data storage account and `extracted-dmer`: the publisher reads the form's driver details (licence, first name, surname) from `combined.json` for the names `add_driver` needs when Mercury's driver record lacks one (both are then taken from the form), and for the outcome's note when `add_driver` fails for good. Read-only, container-scoped. Unset: no name is taken from the form and the note goes without them. |
 
 ## Authentication / identity
 

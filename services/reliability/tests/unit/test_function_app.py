@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import reliability.function_app as fa
 from dmer_common.db.outbox_publisher import PublisherSettings, PublishSummary
+from dmer_common.form_driver import FormDriver
 
 
 def test_settings_default_to_the_architecture_values(monkeypatch):
@@ -54,7 +55,7 @@ def test_a_run_publishes_with_a_fresh_engine_and_disposes_it(monkeypatch):
     engine.dispose.assert_awaited_once()
 
 
-def test_a_run_passes_the_forms_driver_note_reader(monkeypatch):
+def test_a_run_passes_the_forms_driver_readers(monkeypatch):
     engine = SimpleNamespace(dispose=AsyncMock())
     publish = AsyncMock(return_value=PublishSummary())
     monkeypatch.setattr(fa, "publish_due", publish)
@@ -62,19 +63,43 @@ def test_a_run_passes_the_forms_driver_note_reader(monkeypatch):
     def reader(document_id):
         return "note"
 
+    def driver_reader(document_id):
+        return FormDriver(first_name="Jo")
+
     asyncio.run(
         fa.run_publisher(
             engine_factory=AsyncMock(return_value=engine),
             client=object(),
             form_driver_note_reader=lambda: reader,
+            form_driver_reader=lambda: driver_reader,
         )
     )
     assert publish.await_args.kwargs["form_driver_note"] is reader
+    # For the names add_driver lacks.
+    assert publish.await_args.kwargs["form_driver"] is driver_reader
 
 
-def test_no_form_driver_note_reader_without_a_blob_account(monkeypatch):
+def test_no_form_driver_readers_without_a_blob_account(monkeypatch):
     monkeypatch.delenv("BLOB_ACCOUNT_URL", raising=False)
     assert fa.form_driver_note_reader() is None
+    assert fa.form_driver_reader() is None
+
+
+def test_the_form_driver_reader_reads_the_documents_names(monkeypatch):
+    from dmer_common import storage
+
+    class _Blob:
+        def blob_url(self, container, path):
+            return f"https://data.blob/{container}/{path}"
+
+        def download_if_exists(self, url):
+            return b'{"fields": {"dl_number": "1234567", "first_name": "Jo."}}'
+
+    monkeypatch.setenv("BLOB_ACCOUNT_URL", "https://data.blob")
+    monkeypatch.setattr(storage, "BlobClient", lambda url: _Blob())
+    assert fa.form_driver_reader()("doc-1") == FormDriver(
+        licence="1234567", first_name="Jo"
+    )
 
 
 def test_the_form_driver_note_reader_reads_the_documents_combined_json(monkeypatch):
