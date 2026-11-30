@@ -418,10 +418,10 @@ def mercury_driver(req: func.HttpRequest) -> func.HttpResponse:
 #       missing.
 #
 #   POST /api/mercury/dmers/{guid}/add_case                    CREATE_CASE
-#       Mercury's API, in the snake_case Mercury DEV binds (its Swagger shows
-#       camelCase): {"case_type", "owner", "driver": {"driver_id": <licence>},
-#       "document_type", "comments"} (case_type, document_type and driver
-#       required: 422 otherwise, like Mercury DEV); answers 201 {"caseId",
+#       Mercury's API, in the camelCase of Mercury DEV's Swagger: {"caseType",
+#       "owner", "driver": {"driverId": <licence>}, "documentType", "comments"}
+#       (caseType, documentType and driver.driverId required: 422 otherwise,
+#       like Mercury DEV); answers 201 {"caseId",
 #       "documentRecordId", "status": "Created"}. 404 when no mock driver has
 #       that licence; 409 when the DMER belongs to a different driver, or
 #       already has a case (its driver's folder has no "nocase"). Errors as
@@ -604,10 +604,10 @@ def mercury_add_case(req: func.HttpRequest) -> func.HttpResponse:
     if not isinstance(body, dict):
         return _problem(400, "body must be a JSON object")
     driver = body.get("driver")
-    licence = str((driver if isinstance(driver, dict) else {}).get("driver_id") or "")
-    missing = [k for k in ("case_type", "document_type") if not body.get(k)]
+    licence = str((driver if isinstance(driver, dict) else {}).get("driverId") or "")
+    missing = [k for k in ("caseType", "documentType") if not body.get(k)]
     if not licence:
-        missing.append("driver.driver_id")
+        missing.append("driver.driverId")
     if missing:
         # Mercury DEV answers a body it can't bind with 422.
         return _problem(422, "missing required field(s): " + ", ".join(missing))

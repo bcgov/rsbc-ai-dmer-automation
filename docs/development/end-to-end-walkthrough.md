@@ -305,13 +305,12 @@ DMER form, as Mercury's driver record did not have both." Otherwise the link fai
 **W3 — Give the DMER a case: `POST dmers/{documentRecordId}/add_case`** (`case_link.py`)
 
 ```json
-{ "case_type": "DMER", "owner": "TBD", "driver": { "driver_id": "<licence number>" },
-  "document_type": "DMER",
+{ "caseType": "DMER", "owner": "TBD", "driver": { "driverId": "<licence number>" },
+  "documentType": "DMER",
   "comments": "Case created by the AI: the DMER needed a case and the driver had no active one." }
 ```
-**snake_case** — Mercury DEV binds `add_case` in snake_case although its Swagger shows camelCase
-(`caseType`, `driver.driverId`, `documentType`); a camelCase body is answered 422 "The CaseType
-field is required" (confirmed 2026-11-26). `case_type`, `document_type` and `driver.driver_id`
+camelCase, as Mercury DEV's Swagger documents it (rechecked 2026-11-30; DEV bound snake_case for
+a while from 2026-11-26 and has gone back). `caseType`, `documentType` and `driver.driverId`
 required. Response 201 `{"caseId", "documentRecordId", "status": "Created"}`; 404 driver not
 found; 409 different driver or DMER already has a case; 422 a required field missing (errors as
 `ProblemDetails`: `title`, `status`, `detail`).
@@ -792,7 +791,7 @@ resolves the case).
 |---|---|---|
 | yes | — | nothing (`dmer_has_case`) |
 | no | yes | nothing (`driver_has_open_case`) — Intake attaches it |
-| no | no | W3 `add_case` (`driver_id` = licence) |
+| no | no | W3 `add_case` (`driverId` = licence) |
 
 ### S16. Non-DMER records on the page
 

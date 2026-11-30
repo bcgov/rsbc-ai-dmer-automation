@@ -2,16 +2,16 @@
 
 ``POST {MERCURY_WRITE_API_BASE_URL}/dmers/{documentRecordId}/add_case``::
 
-    {"case_type": "DMER", "owner": "TBD",
-     "driver": {"driver_id": "<licence number>"},
-     "document_type": "DMER", "comments": "..."}
+    {"caseType": "DMER", "owner": "TBD",
+     "driver": {"driverId": "<licence number>"},
+     "documentType": "DMER", "comments": "..."}
 
-(snake_case; ``case_type``, ``document_type`` and ``driver.driver_id``
-required) answers 201 ``{"caseId", "documentRecordId", "status":
-"Created"}``. Mercury DEV binds this body in **snake_case** (confirmed
-2026-11-26): its Swagger shows camelCase (``caseType``, ``driver.driverId``,
-``documentType``), but a camelCase body is answered 422 "The CaseType field is
-required" etc. Mercury attaches a comment
+(camelCase; ``caseType``, ``documentType`` and ``driver.driverId`` required --
+Mercury DEV's Swagger, rechecked 2026-11-30) answers 201 ``{"caseId",
+"documentRecordId", "status": "Created"}``; a body it can't bind is answered
+422 ("The CaseType field is required" etc.). Mercury DEV bound snake_case for a
+while (2026-11-26) and has gone back to its Swagger's camelCase. Mercury
+attaches a comment
 (``comments``) to the driver and the case. 404 when the driver doesn't
 exist; 409 when the DMER belongs to a different driver or already has a
 case (errors as ``ProblemDetails``).
@@ -29,7 +29,7 @@ When it's called:
   whose driver has **no open case** -- checked live with Mercury's driver
   lookup just before. Otherwise nothing is sent and Intake handles the case.
 
-``driver_id`` is the driver's licence number (PII: never logged).
+``driverId`` is the driver's licence number (PII: never logged).
 
 The driver's open case comes from the driver lookup's ``activeCase``
 (``caseId``, ``caseTitle``, ``caseStatus``, ...).
@@ -73,12 +73,12 @@ def is_placeholder_case(case: Mapping[str, Any] | None) -> bool:
 
 def add_case_request(licence_number: str) -> dict[str, Any]:
     """The ``add_case`` body for the driver with *licence_number*, in the
-    snake_case Mercury DEV binds (not its Swagger's camelCase)."""
+    camelCase of Mercury DEV's Swagger."""
     return {
-        "case_type": CASE_TYPE,
+        "caseType": CASE_TYPE,
         "owner": CASE_OWNER,
-        "driver": {"driver_id": licence_number},
-        "document_type": DOCUMENT_TYPE,
+        "driver": {"driverId": licence_number},
+        "documentType": DOCUMENT_TYPE,
         "comments": ADD_CASE_COMMENT,
     }
 
