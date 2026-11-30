@@ -241,6 +241,8 @@ def test_manual_review_routes_the_document_and_replays_its_reason():
                     # the form's names; its licence unreadable in combined.json,
                     # so the page's licence read stands in
                     form_driver=FormDriver(first_name="Jo", last_name="Doe"),
+                    looked_up_licence=LICENCE,
+                    looked_up_by=LICENCE_LOOKUP,
                 )
             async with driver_lookup_session(engine, doc_id) as repository:
                 replay = await repository.start_or_resume(now=datetime.now(UTC))
@@ -280,8 +282,9 @@ def test_manual_review_routes_the_document_and_replays_its_reason():
                     "decided_by": "FALLBACK",
                     "comment": (
                         "Unable to AI process due to error. The driver's file could not be "
-                        "found or mapped in Mercury. Mercury has no driver with "
-                        "the page's licence. Driver details as read from the DMER "
+                        "found or mapped in Mercury. Mercury's driver lookup found "
+                        f"no driver for licence {LICENCE}, the licence read from "
+                        "the DMER form. Driver details as read from the DMER "
                         f"form: licence {LICENCE}, first name Jo, surname Doe."
                     ),
                 }

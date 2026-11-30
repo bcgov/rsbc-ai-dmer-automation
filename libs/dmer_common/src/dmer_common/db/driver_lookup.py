@@ -94,22 +94,72 @@ LICENCE_LOOKUP: Final = "LICENCE_LOOKUP"
 LICENCE_UNREADABLE: Final = "LICENCE_UNREADABLE"
 DRIVER_NOT_FOUND: Final = "DRIVER_NOT_FOUND"
 DRIVER_AMBIGUOUS: Final = "DRIVER_AMBIGUOUS"
+# The stored reason (stage run error_detail, processing_error message): no
+# licence in it. The Mercury note names the licence -- see lookup_failure_note.
 MANUAL_REVIEW_REASONS: Final = {
     LICENCE_UNREADABLE: "No readable licence on the page and none from Mercury.",
-    DRIVER_NOT_FOUND: "Mercury has no driver with the page's licence.",
-    DRIVER_AMBIGUOUS: "Mercury has more than one driver with the page's licence.",
+    DRIVER_NOT_FOUND: "Mercury's driver lookup found no driver for the licence.",
+    DRIVER_AMBIGUOUS: (
+        "Mercury's driver lookup found more than one driver for the licence."
+    ),
 }
 
 DRIVER_FILE_NOT_FOUND: Final = (
     "The driver's file could not be found or mapped in Mercury."
 )
 
+# Where the licence Driver Lookup searched Mercury with came from.
+_LICENCE_SOURCE: Final = {
+    MERCURY_SUPPLIED: "the licence of the driver this DMER is linked to in Mercury",
+    LICENCE_LOOKUP: "the licence read from the DMER form",
+}
+_LOOKUP_RESULT: Final = {
+    DRIVER_NOT_FOUND: "found no driver",
+    DRIVER_AMBIGUOUS: "found more than one driver",
+}
+
+
+def lookup_failure_note(
+    reason: str,
+    *,
+    looked_up_licence: str | None = None,
+    looked_up_by: str | None = None,
+    licence_read: str | None = None,
+) -> str:
+    """The reason, for the Mercury note: which licence Driver Lookup searched
+    Mercury with (*looked_up_licence*) and where it came from (*looked_up_by*:
+    Mercury's driver for the DMER, or the licence read from the form). When it
+    was Mercury's and the form shows another licence, says so. Without the
+    licence searched (or for an unreadable licence) it's the stored reason.
+    Goes to Mercury -- PII, never log it."""
+    licence = (looked_up_licence or "").strip()
+    if (
+        reason not in _LOOKUP_RESULT
+        or not licence
+        or looked_up_by not in _LICENCE_SOURCE
+    ):
+        return MANUAL_REVIEW_REASONS[reason]
+    note = (
+        f"Mercury's driver lookup {_LOOKUP_RESULT[reason]} for licence {licence}, "
+        f"{_LICENCE_SOURCE[looked_up_by]}."
+    )
+    read = (licence_read or "").strip()
+    if looked_up_by == MERCURY_SUPPLIED and read and read != licence:
+        note += " The DMER form shows a different licence."
+    return note
+
 
 def unidentified_driver_comment(
-    reason: str, licence_read: str | None, form_driver: FormDriver | None = None
+    reason: str,
+    licence_read: str | None,
+    form_driver: FormDriver | None = None,
+    *,
+    looked_up_licence: str | None = None,
+    looked_up_by: str | None = None,
 ) -> str:
     """The comment on an I-12/I-22 fallback: "Unable to AI process due to error", that the
-    driver's file could not be found or mapped, the reason and the driver's
+    driver's file could not be found or mapped, the reason -- naming the licence
+    searched and its source (:func:`lookup_failure_note`) -- and the driver's
     details as read from the form (*form_driver*, from ``combined.json``:
     licence, first name, surname). *licence_read* stands in for the licence
     when the form's can't be read. Goes to Mercury -- PII, never log it."""
@@ -119,7 +169,12 @@ def unidentified_driver_comment(
         details = replace(details, licence=licence)
     return fallback_comment(
         DRIVER_FILE_NOT_FOUND,
-        MANUAL_REVIEW_REASONS[reason],
+        lookup_failure_note(
+            reason,
+            looked_up_licence=looked_up_licence,
+            looked_up_by=looked_up_by,
+            licence_read=licence,
+        ),
         form_driver_note(details),
     )
 
@@ -391,20 +446,26 @@ class DriverLookupRepository:
         reason: str,
         now: datetime,
         form_driver: FormDriver | None = None,
+        looked_up_licence: str | None = None,
+        looked_up_by: str | None = None,
     ) -> None:
         """Route the document to MANUAL_REVIEW with *reason* (a
         :data:`MANUAL_REVIEW_REASONS` code), and queue its fallback outcome.
 
         I-12/I-22: a DMER whose driver's file can't be found or mapped goes to
-        Intake as IN, with a comment saying so, the reason and the driver's
-        details as read from the form (*form_driver*, read by the caller from
-        ``combined.json``; the page's licence when it has none); no driver
-        file is created. Without a driver there
+        Intake as IN, with a comment saying so, the reason -- the licence
+        Mercury was searched with (*looked_up_licence*) and whether it was
+        Mercury's driver's or the form's (*looked_up_by*: ``MERCURY_SUPPLIED`` /
+        ``LICENCE_LOOKUP``) -- and the driver's details as read from the form
+        (*form_driver*, read by the caller from ``combined.json``; the page's
+        licence when it has none); no driver file is created. Without a driver there
         is no driver evaluation (so no ``dmer_decision`` row): the outcome is
         the ``UPDATE_OUTCOME`` outbox row alone, in the same transaction.
         """
         if reason not in MANUAL_REVIEW_REASONS:
             raise ValueError(f"unknown manual review reason {reason!r}")
+        if looked_up_by not in (None, *_LICENCE_SOURCE):
+            raise ValueError(f"unknown licence source {looked_up_by!r}")
         self._check_session()
         async with self._conn.begin():
             await self._finish_stage(
@@ -454,7 +515,13 @@ class DriverLookupRepository:
                     source_id=f"{self._document_id}:FALLBACK",
                     document_id=self._document_id,
                     document_guid=str(guid),
-                    comment=unidentified_driver_comment(reason, licence, form_driver),
+                    comment=unidentified_driver_comment(
+                        reason,
+                        licence,
+                        form_driver,
+                        looked_up_licence=looked_up_licence,
+                        looked_up_by=looked_up_by,
+                    ),
                 ),
                 now=now,
             )

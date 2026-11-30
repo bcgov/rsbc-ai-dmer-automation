@@ -3,7 +3,16 @@
 import json
 
 import pytest
-from dmer_common.db.driver_lookup import DRIVER_NOT_FOUND, unidentified_driver_comment
+from dmer_common.db.driver_lookup import (
+    DRIVER_AMBIGUOUS,
+    DRIVER_NOT_FOUND,
+    LICENCE_LOOKUP,
+    LICENCE_UNREADABLE,
+    MANUAL_REVIEW_REASONS,
+    MERCURY_SUPPLIED,
+    lookup_failure_note,
+    unidentified_driver_comment,
+)
 from dmer_common.form_driver import (
     FormDriver,
     form_driver_from_combined,
@@ -103,18 +112,75 @@ def test_read_form_driver_never_logs_the_details(caplog):
     assert "Doe" not in caplog.text and "4567" not in caplog.text
 
 
-def test_the_driver_lookup_comment_carries_the_forms_details():
+def test_the_driver_lookup_comment_names_the_forms_licence_searched_and_details():
     comment = unidentified_driver_comment(
         DRIVER_NOT_FOUND,
         "01234567",
         FormDriver(licence="1234567", first_name="Jo", last_name="Doe"),
+        looked_up_licence="01234567",
+        looked_up_by=LICENCE_LOOKUP,
     )
     assert comment == (
         "Unable to AI process due to error. The driver's file could not be found "
-        "or mapped in Mercury. Mercury has no driver with the page's licence. "
+        "or mapped in Mercury. Mercury's driver lookup found no driver for licence "
+        "01234567, the licence read from the DMER form. "
         "Driver details as read from the DMER form: "
         "licence 01234567, first name Jo, surname Doe."
     )
+
+
+def test_the_driver_lookup_comment_names_mercurys_licence_and_a_different_form():
+    comment = unidentified_driver_comment(
+        DRIVER_NOT_FOUND,
+        "01234567",
+        FormDriver(licence="1234567", first_name="Jo", last_name="Doe"),
+        looked_up_licence="00000014",
+        looked_up_by=MERCURY_SUPPLIED,
+    )
+    assert comment == (
+        "Unable to AI process due to error. The driver's file could not be found "
+        "or mapped in Mercury. Mercury's driver lookup found no driver for licence "
+        "00000014, the licence of the driver this DMER is linked to in Mercury. "
+        "The DMER form shows a different licence. "
+        "Driver details as read from the DMER form: "
+        "licence 01234567, first name Jo, surname Doe."
+    )
+
+
+@pytest.mark.parametrize("licence_read", ["00000014", None])
+def test_mercurys_licence_without_a_different_form_licence_says_nothing_more(
+    licence_read,
+):
+    note = lookup_failure_note(
+        DRIVER_AMBIGUOUS,
+        looked_up_licence="00000014",
+        looked_up_by=MERCURY_SUPPLIED,
+        licence_read=licence_read,
+    )
+    assert note == (
+        "Mercury's driver lookup found more than one driver for licence 00000014, "
+        "the licence of the driver this DMER is linked to in Mercury."
+    )
+
+
+@pytest.mark.parametrize(
+    "reason,licence,source",
+    [
+        (LICENCE_UNREADABLE, None, None),
+        (DRIVER_NOT_FOUND, None, LICENCE_LOOKUP),
+        (DRIVER_NOT_FOUND, "01234567", None),
+    ],
+)
+def test_without_the_licence_searched_the_note_is_the_stored_reason(
+    reason, licence, source
+):
+    note = lookup_failure_note(reason, looked_up_licence=licence, looked_up_by=source)
+    assert note == MANUAL_REVIEW_REASONS[reason]
+
+
+def test_the_stored_reasons_carry_no_licence():
+    for text in MANUAL_REVIEW_REASONS.values():
+        assert not any(ch.isdigit() for ch in text)
 
 
 def test_without_the_form_the_driver_lookup_comment_keeps_the_licence_read():
@@ -126,4 +192,4 @@ def test_without_the_form_the_driver_lookup_comment_keeps_the_licence_read():
 
 def test_without_any_details_the_driver_lookup_comment_has_the_reason_only():
     comment = unidentified_driver_comment(DRIVER_NOT_FOUND, None)
-    assert comment.endswith("Mercury has no driver with the page's licence.")
+    assert comment.endswith(MANUAL_REVIEW_REASONS[DRIVER_NOT_FOUND])

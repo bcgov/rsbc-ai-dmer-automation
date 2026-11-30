@@ -151,13 +151,14 @@ async def driver_lookup_activity(payload: dict) -> dict:
 
                     client = MercuryClient()
                     drivers = await _run_sync(client.get_driver_by_licence, licence)
-                    if not drivers:
+                    if not drivers or len(drivers) > 1:
                         return await _route_to_review(
-                            repository, run.run_id, DRIVER_NOT_FOUND, document_id
-                        )
-                    if len(drivers) > 1:
-                        return await _route_to_review(
-                            repository, run.run_id, DRIVER_AMBIGUOUS, document_id
+                            repository,
+                            run.run_id,
+                            DRIVER_NOT_FOUND if not drivers else DRIVER_AMBIGUOUS,
+                            document_id,
+                            looked_up_licence=licence,
+                            looked_up_by=resolved_by,
                         )
 
                     settings = client.driver_settings
@@ -243,11 +244,24 @@ def _form_driver(document_id: str) -> FormDriver:
 
 
 async def _route_to_review(
-    repository, run_id: int, reason: str, document_id: str
+    repository,
+    run_id: int,
+    reason: str,
+    document_id: str,
+    *,
+    looked_up_licence: str | None = None,
+    looked_up_by: str | None = None,
 ) -> dict:
+    """MANUAL_REVIEW with *reason*. The note names the licence Mercury was
+    searched with and whether it was Mercury's driver's or the form's."""
     form_driver = await _run_sync(_form_driver, document_id)
     await repository.manual_review(
-        run_id, reason=reason, now=datetime.now(UTC), form_driver=form_driver
+        run_id,
+        reason=reason,
+        now=datetime.now(UTC),
+        form_driver=form_driver,
+        looked_up_licence=looked_up_licence,
+        looked_up_by=looked_up_by,
     )
     _log.warning("driver lookup: routed to manual review", extra={"reason": reason})
     return _manual(reason)

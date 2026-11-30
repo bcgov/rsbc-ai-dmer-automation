@@ -174,10 +174,35 @@ def test_unresolvable_documents_go_to_manual_review(dependencies, run, drivers, 
     d.repo.start_or_resume.return_value = run
     d.client.get_driver_by_licence.return_value = drivers
     assert _run() == {"manual_review": True, "reason": reason}
-    assert d.repo.manual_review.call_args.kwargs["reason"] == reason
+    kwargs = d.repo.manual_review.call_args.kwargs
+    assert kwargs["reason"] == reason
     d.repo.attach_driver.assert_not_awaited()
     if reason == LICENCE_UNREADABLE:
         d.client.get_driver_by_licence.assert_not_called()
+        assert kwargs["looked_up_licence"] is None
+    else:
+        # The note names the licence searched: here, the one read off the page.
+        assert kwargs["looked_up_licence"] == LICENCE
+        assert kwargs["looked_up_by"] == LICENCE_LOOKUP
+
+
+@pytest.mark.parametrize(
+    "drivers,reason",
+    [([], DRIVER_NOT_FOUND), ([MERCURY_DRIVER, MERCURY_DRIVER], DRIVER_AMBIGUOUS)],
+)
+def test_mercurys_driver_not_resolved_names_mercurys_licence_in_the_note(
+    dependencies, drivers, reason
+):
+    d = dependencies
+    d.repo.start_or_resume.return_value = _run_for(
+        driver_key=DRIVER_KEY, driver_licence=LICENCE, licence_read=OTHER_LICENCE
+    )
+    d.client.get_driver_by_licence.return_value = drivers
+    assert _run() == {"manual_review": True, "reason": reason}
+    d.client.get_driver_by_licence.assert_called_once_with(LICENCE)
+    kwargs = d.repo.manual_review.call_args.kwargs
+    assert kwargs["looked_up_licence"] == LICENCE  # Mercury's, not the page's
+    assert kwargs["looked_up_by"] == MERCURY_SUPPLIED
 
 
 class _FormBlob:

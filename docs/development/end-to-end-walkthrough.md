@@ -698,6 +698,17 @@ no driver) or **`DRIVER_AMBIGUOUS`** (several). One transaction:
   its 8-digit form. If `combined.json` can't be read, the note keeps the licence read from the
   page (`licence_number_read`) alone.
 
+  For `DRIVER_NOT_FOUND` / `DRIVER_AMBIGUOUS`, ‹reason› names the licence R4 was called with and
+  where it came from:
+  - Mercury's driver for the DMER (`MERCURY_SUPPLIED`): "Mercury's driver lookup found no driver
+    (more than one driver) for licence ‹licence›, the licence of the driver this DMER is linked to in
+    Mercury." When the page's licence differs: "The DMER form shows a different licence."
+  - The page's licence (`LICENCE_LOOKUP`): "… for licence ‹licence›, the licence read from the DMER
+    form."
+
+  `LICENCE_UNREADABLE` keeps "No readable licence on the page and none from Mercury." The stage
+  run's `error_detail` and `processing_error` keep the reason without the licence.
+
 No `dmer_decision`, no driver created, no batch. Publisher → W1 as **Error**, Team - Intake.
 
 ### S10. Mercury can't be checked at decision time
