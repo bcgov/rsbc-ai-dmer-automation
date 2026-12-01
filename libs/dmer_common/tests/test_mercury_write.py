@@ -315,6 +315,26 @@ def test_map_driver_without_the_drivers_details_is_a_permanent_failure(missing):
     assert http.calls == []
 
 
+def test_a_missing_name_fails_the_link_with_a_message_for_intake():
+    http = FakeHttp()
+    with pytest.raises(MercuryWriteError) as err:
+        _client(http).send_outbox(
+            "MAP_DRIVER",
+            {
+                **MAP_DRIVER_PAYLOAD,
+                "first_name": None,
+                "names_not_from_form": "form_surname_differs",
+            },
+            "k",
+        )
+    assert str(err.value) == (
+        "Mercury's driver record has no first name; the names on the DMER form "
+        "were not used because the surname on the form differs from Mercury's "
+        "driver record"
+    )
+    assert http.calls == []
+
+
 @pytest.mark.parametrize("operation", ["MAP_DRIVER", "UPDATE_OUTCOME"])
 def test_mercurys_error_shape_is_a_rejected_write_even_with_a_2xx(operation):
     payload = MAP_DRIVER_PAYLOAD if operation == "MAP_DRIVER" else PAYLOAD

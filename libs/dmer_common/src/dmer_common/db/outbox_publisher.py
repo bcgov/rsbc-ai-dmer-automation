@@ -59,7 +59,12 @@ from typing import Any
 from sqlalchemy import and_, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from ..form_driver import FormDriver, fill_names_from_form, names_complete
+from ..form_driver import (
+    FORM_UNREADABLE,
+    FormDriver,
+    fill_names_from_form,
+    names_complete,
+)
 from ..mercury_client import MercuryClient, MercuryWriteError
 from ..telemetry import get_logger
 from .dmer_document import dmer_document
@@ -283,32 +288,47 @@ async def _with_form_names(
 ) -> ClaimedRow:
     """A ``MAP_DRIVER`` *row* missing a name, with both names taken from the
     form when it agrees with Mercury's record (saved on the row, so a retry
-    sends the same names). Unchanged without a reader, when the form can't be
-    read, or when it disagrees -- the pre-check then fails the link as
-    before. Never raises; logs field names and reasons, never values."""
-    if reader is None or names_complete(row.payload):
+    sends the same names). Otherwise the reason they weren't is saved on the
+    row (``names_not_from_form``) and the pre-check fails the link with it,
+    for the Intake note: no reader, the form unreadable, or it disagrees.
+    Never raises; logs field names and reasons, never values."""
+    if names_complete(row.payload):
         return row
+    if reader is None:
+        return await _without_form_names(engine, row, document_id, FORM_UNREADABLE)
     try:
         form = await asyncio.to_thread(reader, document_id)
-    except Exception as exc:  # noqa: BLE001 - the link fails as before
+    except Exception as exc:  # noqa: BLE001 - the link fails, with the reason
         _log.warning(
             "outbox: unable to read the form's driver names",
             extra={"document_id": document_id, "error": type(exc).__name__},
         )
-        return row
-    fill = fill_names_from_form(row.payload, form or FormDriver())
+        return await _without_form_names(engine, row, document_id, FORM_UNREADABLE)
+    if form is None or form == FormDriver():
+        return await _without_form_names(engine, row, document_id, FORM_UNREADABLE)
+    fill = fill_names_from_form(row.payload, form)
     if not fill.filled:
-        _log.info(
-            "outbox: driver names not taken from the form",
-            extra={"document_id": document_id, "reason": fill.skipped},
-        )
-        return row
+        return await _without_form_names(engine, row, document_id, fill.skipped)
     _log.info(
         "outbox: driver names taken from the form",
         extra={"document_id": document_id, "names": list(fill.filled)},
     )
     extra = {k: fill.payload[k] for k in (*fill.filled, "names_from_form")}
     return await _with_payload(engine, row, extra)
+
+
+async def _without_form_names(
+    engine: AsyncEngine, row: ClaimedRow, document_id: str, reason: str | None
+) -> ClaimedRow:
+    """*row* with why the form's names weren't used (a reason code), saved so
+    the failed link's note says so."""
+    _log.info(
+        "outbox: driver names not taken from the form",
+        extra={"document_id": document_id, "reason": reason},
+    )
+    if not reason:
+        return row
+    return await _with_payload(engine, row, {"names_not_from_form": reason})
 
 
 async def _with_payload(

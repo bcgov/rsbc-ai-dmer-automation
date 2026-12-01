@@ -17,10 +17,12 @@ from dmer_common.form_driver import (
     FORM_LICENCE_DIFFERS,
     FORM_NAME_MISSING,
     FORM_SURNAME_DIFFERS,
+    FORM_UNREADABLE,
     FormDriver,
     fill_names_from_form,
     form_driver_from_combined,
     form_driver_note,
+    missing_driver_details_message,
     names_complete,
     read_form_driver,
 )
@@ -292,3 +294,46 @@ def test_nothing_changes_when_mercury_has_both_names():
     complete = {**MAP_DRIVER, "first_name": "Joanne"}
     fill = fill_names_from_form(complete, FormDriver(first_name="Jo", last_name="Doe"))
     assert fill.payload == complete and fill.filled == () and fill.skipped is None
+
+
+@pytest.mark.parametrize(
+    "reason,ending",
+    [
+        (
+            FORM_SURNAME_DIFFERS,
+            (
+                "the names on the DMER form were not used because the surname on "
+                "the form differs from Mercury's driver record"
+            ),
+        ),
+        (
+            FORM_LICENCE_DIFFERS,
+            (
+                "the names on the DMER form were not used because the licence on "
+                "the form differs from the driver's"
+            ),
+        ),
+        (
+            FORM_NAME_MISSING,
+            "the DMER form does not show both a first name and a surname",
+        ),
+        (FORM_UNREADABLE, "the names on the DMER form could not be read"),
+    ],
+)
+def test_the_link_failure_message_says_why_the_forms_names_were_not_used(
+    reason, ending
+):
+    message = missing_driver_details_message(
+        {**MAP_DRIVER, "names_not_from_form": reason}
+    )
+    assert message == f"Mercury's driver record has no first name; {ending}"
+    assert "Doe" not in message and "01234567" not in message  # no PII
+
+
+def test_the_link_failure_message_names_every_missing_detail():
+    assert (
+        missing_driver_details_message(
+            {"licence_number": "01234567", "first_name": "", "last_name": None}
+        )
+        == "Mercury's driver record has no first name and no surname"
+    )

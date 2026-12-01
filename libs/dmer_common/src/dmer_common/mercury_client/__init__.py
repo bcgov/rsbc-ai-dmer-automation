@@ -55,6 +55,7 @@ from ..config import (
     mercury_settings,
     mercury_write_settings,
 )
+from ..form_driver import missing_driver_details_message
 from ..retry import CircuitBreaker, mercury_breaker, mercury_retry
 from ..retry.circuit_breaker import CircuitOpenError
 from ..telemetry import get_logger
@@ -586,8 +587,11 @@ class MercuryClient:
                 "POST", AI_STATUS_PATH.format(guid=guid), request, idempotency_key
             )
         if operation == "MAP_DRIVER" and not _has_driver_details(payload):
+            # add_driver needs the licence and both names; the message (what's
+            # missing, and why the form's names weren't used) goes into the
+            # outcome's notes for Intake.
             raise MercuryWriteError(
-                "MAP_DRIVER needs the driver's licence, first name and surname",
+                missing_driver_details_message(payload),
                 status=None,
                 retryable=False,
             )

@@ -355,31 +355,53 @@ def test_a_name_mercury_lacks_is_taken_from_the_form_for_add_driver():
 
 
 @pytest.mark.parametrize(
-    "form",
+    "form,reason",
     [
-        FormDriver(licence="1234567", first_name="Jo", last_name="Smith"),
-        FormDriver(licence="7654321", first_name="Jo", last_name="Driver"),
-        FormDriver(licence="1234567"),
-        FormDriver(licence="1234567", first_name="Jo"),
+        (
+            FormDriver(licence="1234567", first_name="Jo", last_name="Smith"),
+            "form_surname_differs",
+        ),
+        (
+            FormDriver(licence="7654321", first_name="Jo", last_name="Driver"),
+            "form_licence_differs",
+        ),
+        (FormDriver(licence="1234567"), "form_name_missing"),
+        (FormDriver(licence="1234567", first_name="Jo"), "form_name_missing"),
+        (FormDriver(), "form_unreadable"),  # combined.json missing
+        (RuntimeError("storage down"), "form_unreadable"),
     ],
-    ids=["other-surname", "other-licence", "no-names", "no-surname"],
+    ids=[
+        "other-surname",
+        "other-licence",
+        "no-names",
+        "no-surname",
+        "no-file",
+        "read-error",
+    ],
 )
-def test_no_name_is_taken_from_a_form_that_disagrees_or_has_none(form):
+def test_no_name_is_taken_from_a_form_that_disagrees_or_has_none(form, reason):
+    # The names stay Mercury's (the link then fails), and why the form's
+    # weren't used is saved on the row for the Intake note.
     async def run():
         async with database() as engine:
             await _decided_batch(engine, proposed_driver=True, names=(None, "DRIVER"))
             mercury = FakeMercury()
+
+            def reader(document_id):
+                if isinstance(form, Exception):
+                    raise form
+                return form
+
             await publish_due(
-                engine,
-                mercury,
-                settings=SETTINGS,
-                clock=Clock(),
-                form_driver=lambda document_id: form,
+                engine, mercury, settings=SETTINGS, clock=Clock(), form_driver=reader
             )
             sent = [p for op, p in mercury.payloads if op == "MAP_DRIVER"]
             assert sent and all(
                 p["first_name"] is None and "names_from_form" not in p for p in sent
             )
+            assert all(p["names_not_from_form"] == reason for p in sent)
+            saved = await _map_driver_payloads(engine)
+            assert all(p["names_not_from_form"] == reason for p in saved)
 
     asyncio.run(run())
 

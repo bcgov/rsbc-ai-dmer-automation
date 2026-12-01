@@ -131,6 +131,35 @@ NAME_LABELS: Final = {"first_name": "first name", "last_name": "surname"}
 FORM_LICENCE_DIFFERS: Final = "form_licence_differs"
 FORM_SURNAME_DIFFERS: Final = "form_surname_differs"
 FORM_NAME_MISSING: Final = "form_name_missing"  # no usable first name or surname
+FORM_UNREADABLE: Final = "form_unreadable"  # combined.json missing or unreadable
+# Why the form's names weren't used, as Intake reads it in the Mercury note.
+_NOT_FROM_FORM_REASONS: Final = {
+    FORM_SURNAME_DIFFERS: (
+        "the names on the DMER form were not used because the surname on the "
+        "form differs from Mercury's driver record"
+    ),
+    FORM_LICENCE_DIFFERS: (
+        "the names on the DMER form were not used because the licence on the "
+        "form differs from the driver's"
+    ),
+    FORM_NAME_MISSING: "the DMER form does not show both a first name and a surname",
+    FORM_UNREADABLE: "the names on the DMER form could not be read",
+}
+
+
+def missing_driver_details_message(payload: dict[str, Any]) -> str:
+    """Why ``add_driver`` couldn't be called, in words Intake can act on: what
+    Mercury's driver record lacks and, when the form's names were not used
+    (``names_not_from_form``), why. Goes into the Mercury note (as the driver
+    link error); no names or licence in it."""
+    missing = [
+        label
+        for key, label in (("licence_number", "licence"), *NAME_LABELS.items())
+        if not str(payload.get(key) or "").strip()
+    ]
+    message = "Mercury's driver record has no " + " and no ".join(missing or ["name"])
+    reason = _NOT_FROM_FORM_REASONS.get(str(payload.get("names_not_from_form") or ""))
+    return f"{message}; {reason}" if reason else message
 
 
 @dataclass(frozen=True)

@@ -768,7 +768,10 @@ notes "Unable to AI process due to error: the driver could not be linked to the 
 Driver details as read from the DMER form: licence ‹licence›, first name ‹first name›, surname ‹surname›. ‹AI comment›". The driver details are read once from the extraction's `combined.json`
 when the link fails and saved on the outcome row (`form_driver_note`), so a retry sends the same
 notes; if `combined.json` can't be read, the note goes without them. Document → **MANUAL_REVIEW**;
-the batch can still reach POSTED.
+the batch can still reach POSTED. ‹error› is Mercury's rejection, or — when Mercury's driver record lacks a name and the form's
+names weren't used — what it lacks and why, e.g. "Mercury's driver record has no first name; the
+names on the DMER form were not used because the surname on the form differs from Mercury's
+driver record".
 
 **S14d — `add_case` fails for good** (404 driver not found, 409). `CREATE_CASE` FAILED;
 `UPDATE_OUTCOME` gets `case_error` and is sent **normally**, notes + "The case could not be

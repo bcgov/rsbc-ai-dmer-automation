@@ -173,7 +173,12 @@ accents, spaces or punctuation), or when the form lacks a usable first name or s
 or digits in it). The names taken are saved on the row with `names_from_form`, so a retry sends the
 same ones, and `add_driver`'s `comments` adds "The driver's first name and surname were taken from
 the DMER form, as Mercury's driver record did not have both." The publisher logs whether the names
-were taken (field names only) or why not. Mercury links
+were taken (field names only) or why not. When they weren't, the reason is saved on the row
+(`names_not_from_form`) and the link fails with a message for Intake — what Mercury's record lacks
+and why the form's names weren't used, e.g. "Mercury's driver record has no first name; the names
+on the DMER form were not used because the surname on the form differs from Mercury's driver
+record" (other reasons: the licence on the form differs from the driver's; the form does not show
+both a first name and a surname; the names on the form could not be read). Mercury links
 the driver (or creates one if it doesn't exist — the pipeline only sends drivers Mercury already
 holds) and answers `{"resultMessage", "driverOpenCase": {"caseId", "caseTitle", "caseType",
 "dmerStatus"}}`, kept as the row's `mercury_response`. Mercury's error shape
