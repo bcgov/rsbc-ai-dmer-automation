@@ -1,0 +1,246 @@
+# Provisioning TEST and PROD: runbook
+
+`scripts/provision/provision.sh` builds an environment (TEST or PROD) step by step from the
+Bicep templates in `infrastructure/bicep/` and the parameters in `deployment/<env>/`. It records
+each step it completes, so you can stop at any point and resume later. This runbook covers the
+infrastructure only. Deploying the application code and switching the pipeline on come after it
+(see [After provisioning](#after-provisioning)).
+
+## How a run is split
+
+The environment's databases, vaults and storage have no public access. Steps that talk to them
+must run **inside the environment's network**, from its jump box. So a run has two halves:
+
+| Half | Where | Steps |
+|---|---|---|
+| A | Your laptop (Git Bash, WSL, Linux or macOS) | 1 `resource_group` … 9 `operator_access` |
+| B | The environment's jump box (via Bastion) | 10 `reachability` … 24 `verify` |
+
+The script stops by itself at the first jump box step and tells you how to continue.
+`./scripts/provision/provision.sh --env test --list-steps` shows every step, where it runs, and
+its recorded state.
+
+## Before you start
+
+**Access**
+- Owner on the environment's subscription (`<namespace>-test` or `<namespace>-prod`); activate
+  it in PIM if it is eligible-only. The script finds the subscription IDs from these names, so
+  they don't need to be in the repo.
+- Owner on the tools subscription's `rg-rsbc-dmer-tools` (for the registry permission step).
+- For the model copy: Cognitive Services User on the source environment's Document Intelligence
+  account (DEV's for TEST, TEST's for PROD).
+
+**On your laptop:** Azure CLI 2.61 or later (`az bicep` installs itself), git and Python 3.
+
+**Values and secrets ready (never paste them into chat, tickets or files)**
+- The Mercury API key for the environment.
+- The AI Services Hub API key for the environment.
+- A new jump box admin password, saved in your password manager. The script does not store it.
+- The landing-zone namespace (the six characters at the start of the subscription name).
+
+**Values kept out of the repo (it is public)**
+
+The script asks for these once per machine and saves them in `.provision/<env>.values`, which git
+ignores. Instead, you can export them before the run. You will enter them on both your laptop and
+the jump box. The smoke checks confirm that both machines used the same Mercury URL.
+
+| Variable | Value |
+|---|---|
+| `MERCURY_BASE_URL` | The Mercury adapter root for the environment, `https://<host>` with no path. The script adds DEV's paths (`/Authentication/token`, `/Dmers`, `/drivers`). |
+| `AI_HUB_ENDPOINT` | The AI Services Hub endpoint for the environment. PROD must use the PROD gateway; the script refuses a test or dev gateway for PROD. |
+| `ALERT_EMAIL_ADDRESSES` | Alert recipients, comma-separated. Leave it empty for no email. |
+
+As a guard against a mix-up between environments, the TEST Mercury host must contain `-test.`
+and the PROD host `-prod.`. `--force` overrides the guard.
+
+**Asked of the platform team, from the environment's VNet range (TEST `10.46.157.0/24`,
+PROD `10.46.27.0/24`), outbound 443**
+- The shared tools registry `crrsbcdmersharedtools001.azurecr.io` (private endpoint in the tools VNet).
+- The environment's Mercury adapter and AI Hub gateway (the hosts in `MERCURY_BASE_URL` and
+  `AI_HUB_ENDPOINT`).
+- `login.microsoftonline.com`, `management.azure.com`, `mcr.microsoft.com`.
+- Jump box setup: `packages.microsoft.com`, the Ubuntu archive, `pypi.org`,
+  `files.pythonhosted.org`, `github.com`, `raw.githubusercontent.com`.
+
+The `reachability` step tests every one of these and lists any that are blocked, so you can send
+the platform team a precise request.
+
+**`deployment/<env>/environment.json` is complete.** The script refuses to run while any value
+starts with `__SET_ME__`. For PROD it also requires `"skusConfirmed": true`.
+
+## Run TEST
+
+### Half A: from your laptop
+
+```bash
+az login                                   # as yourself
+export LZ_NAMESPACE=<namespace>
+./scripts/provision/provision.sh --env test --what-if   # optional: shows what would be created, changes nothing
+./scripts/provision/provision.sh --env test
+```
+
+- **Pre-flight** runs first. It checks your access, the VNet and its free ranges, resource
+  providers, name availability and soft-deleted resources. It asks before it registers anything
+  (for example the `EncryptionAtHost` feature the jump box needs, which takes 10–20 minutes) or
+  recovers a soft-deleted Key Vault.
+- You confirm once, then steps 1–9 run. `core` takes 15–25 minutes (Postgres, Service Bus
+  Premium, Document Intelligence). You become the Postgres Microsoft Entra admin.
+- `jumpbox_vm` asks for the jump box admin password (twice; it is not echoed or stored).
+- `operator_access` gives **you** the data-plane roles that Owner lacks, so you can set the
+  secrets, upload the rules and authorize the model copy. Remove them when you are done (see
+  [After provisioning](#after-provisioning)).
+- The run then stops at `reachability` and prints the command to continue on the jump box.
+
+### Half B: on the jump box
+
+1. **Connect:** `./scripts/provision/jumpbox-vm.sh --env test status` prints the Bastion commands.
+   RDP (Windows) or SSH, with the local account `rsbc-dmer` and the password you chose.
+2. **Get the code** at the same commit you used in half A:
+   `git clone https://github.com/bcgov/rsbc-ai-dmer-automation.git && cd rsbc-ai-dmer-automation && git checkout <commit>`
+3. **Install the tools (first time only):** `./scripts/provision/jumpbox-tools.sh`, then
+   `source ~/.venv-provision/bin/activate`.
+4. **Sign in as yourself:** `az login --use-device-code`. Use your own account, not the VM's identity.
+5. **Pick up where half A stopped.** The state file stays on your laptop, so first rebuild it here
+   from Azure, then continue:
+
+   ```bash
+   export LZ_NAMESPACE=<namespace>
+   ./scripts/provision/provision.sh --env test --verify-only
+   ./scripts/provision/provision.sh --env test
+   ```
+
+What happens next:
+- **`reachability`** waits up to 30 minutes per name for the platform's private DNS records, then
+  tests the outbound list above. If anything is blocked, it stops and lists it.
+- **`secrets`** prompts for the Mercury and AI Hub keys. They are written straight to Key Vault,
+  with an expiry of 89 days (the Key Vault policy allows at most 90) and a content type. A secret
+  that already exists is kept.
+- **`container_apps_env` … `monitoring`** deploy the rest. The Function Apps are created with
+  every trigger **off** and no code.
+- **`database`** applies every `database/migrations/V*.sql` in order, each in its own
+  transaction. As in DEV, nothing records which ones were applied: the migrations are written to
+  be safe to re-run, and new ones must be too. It creates the database logins for the four Function Apps and
+  di-processor, with the same grants as DEV.
+- **`rules`** registers `rules.json` (as committed, version `rules.version` from
+  `environment.json`) in `rules_version`, then uploads it to `rules/active/rules.json`.
+- **`di_model`** needs the hand-off below.
+- **`verify`** re-checks every step, runs the smoke checks, and tags the resource group
+  `provisioningStatus=complete`. PROD will not start until TEST carries that tag.
+
+### Model copy hand-off (`di_model`)
+
+The custom model `rsbc-ocr-dmer-v9` is copied, not retrained, from DEV to TEST (and from TEST to
+PROD). No single machine can reach both environments' private accounts, so the copy happens in
+two halves. The copy itself runs between the two accounts inside Azure.
+
+1. On the **TEST** jump box, `di_model` writes `.provision/di-copy-authorization-test.json`
+   (owner-only) and stops with exit code 3. The file is a one-off credential for this copy. It
+   expires after about 48 hours.
+2. Move the file to the **DEV** jump box (`rsbc-ai-jumpbox`):
+   - **Recommended:** open a Bastion tunnel to each jump box from your laptop
+     (`az network bastion tunnel … --resource-port 22 --port 2222`) and `scp` the file across
+     through your laptop. Delete the laptop copy afterwards.
+   - **Or:** open it in a text editor over RDP and paste it into a new file on the other jump box.
+3. On the DEV jump box, from the repo with the provisioning venv active:
+
+   ```bash
+   python3 scripts/ci/document_intelligence_model.py copy-authorized \
+       --endpoint https://di-rsbc-dmer-shared-dev-001.cognitiveservices.azure.com/ \
+       --model-id rsbc-ocr-dmer-v9 --authorization <file>
+   rm <file>
+   ```
+4. Back on the TEST jump box: `./scripts/provision/provision.sh --env test --from-step di_model`.
+
+When DEV trains a new model (v10 and so on), repeat this and update
+`documentIntelligence.customModelId`.
+
+## Run PROD
+
+The same as TEST, with these differences:
+
+- **Gates before anything changes:**
+  - TEST must carry `provisioningStatus=complete`;
+  - your checkout must have no uncommitted changes;
+  - `skusConfirmed` must be true.
+
+  `--force` overrides the first two. Use it only with approval.
+- **Confirmation:**
+  - you type `prod` to start;
+  - **every deployment shows its what-if and waits for you to type `apply`.**
+- The model is copied from **TEST**: run step 3 of the hand-off on the TEST jump box, with the
+  TEST endpoint.
+- `locks` adds CanNotDelete locks on Postgres, Key Vault, both storage accounts and Service Bus.
+- There is no PROD teardown script.
+
+## Options
+
+| Option | Effect |
+|---|---|
+| `--list-steps` | Steps, where each runs, recorded state |
+| `--what-if` | Shows deployment changes (for groups that exist); changes nothing |
+| `--verify-only` | Checks each step against Azure and records what is in place; changes nothing |
+| `--from-step <s>` | Runs `<s>` and every later step, even ones recorded done |
+| `--only-step <s>` | Runs just `<s>` |
+| `--rotate-secrets` | With `secrets`: sets new values even if the current ones are valid |
+| `--revoke-operator-access` | Removes the roles `operator_access` gave you |
+| `--force` | PROD: skips the TEST-complete and clean-checkout gates. `jumpbox_vm`: re-applies the template to an existing VM |
+
+**Re-running is safe:**
+- Deployments are incremental.
+- Secrets that exist are kept.
+- Migrations are safe to apply again.
+- A rules version registered with a different file stops the run, rather than overwriting it.
+
+Only one run per environment per machine at a time (lock: `.provision/<env>.lock`).
+
+**Exit codes:**
+- 0: done, or stopped at the jump box boundary;
+- 1: failed (the message names the step and the `--from-step` command);
+- 3: waiting for the model hand-off.
+
+**State, logs and the copy authorization** live in `.provision/`, which git ignores. The logs never
+contain secrets: they're read at hidden prompts and passed to Azure on standard input or as
+secure deployment parameters.
+
+## After provisioning
+
+- **Deploy the code** to the four Function Apps (the `app-package-*` containers) and confirm
+  di-processor's image tag. Then run `./scripts/provision/smoke-test.sh --env <env>` on the jump box.
+- **Switch the pipeline on** by re-running the four Function App steps with triggers enabled:
+  ```bash
+  TRIGGERS_ENABLED=true ./scripts/provision/provision.sh --env test --from-step func_intake
+  ```
+  This also re-runs the later steps, which is harmless. Use `--only-step` four times if you prefer.
+- **Remove your extra roles:** `./scripts/provision/provision.sh --env test --revoke-operator-access`.
+- **Secrets expire after 89 days.** The smoke test warns at 14 days. Rotate with
+  `./scripts/provision/provision.sh --env test --only-step secrets --rotate-secrets`.
+- **Jump box cost:** `./scripts/provision/jumpbox-vm.sh --env test stop`, then `start` when
+  needed. Bastion stays.
+- **Database ownership:** the tables belong to the engineer who ran `database`. When a DB admin
+  group exists, transfer them with `REASSIGN OWNED BY "<upn>" TO "<group>";` in `dmer`. A
+  migration later run by a different engineer must be followed by re-running `database`, so the
+  apps' grants cover the new tables.
+
+## Delete TEST
+
+`./scripts/provision/teardown-test.sh` (TEST only) shows everything it will remove and asks you
+to type `rg-rsbc-dmer-test`. It removes:
+- the AcrPull grant;
+- the resource group;
+- our subnets and NSGs;
+- the local state.
+
+Key Vault stays soft-deleted for 90 days (purge protection). The next `provision.sh` run offers to
+recover it, with its secrets.
+
+## Troubleshooting
+
+| Symptom | Likely cause / action |
+|---|---|
+| `reachability` lists blocked hosts | Hub firewall rules (platform team), or private DNS not yet created; re-run `--from-step reachability` |
+| `di_processor` has no ready revision | Image pull blocked (registry not reachable from the Container Apps subnet), AcrPull missing, or the `azure-openai-api-key` secret missing |
+| Function App Key Vault references not Resolved | Secret missing/expired, or Key Vault DNS; check `secrets` and `reachability` |
+| `database`: "not a Microsoft Entra admin" | Re-run `--only-step core` signed in as yourself; it adds you as an admin |
+| `rules`: registered with a different file | `rules.json` changed: set a new `rules.version` (e.g. `2026-06-12.3`) in `environment.json` |
+| `jumpbox_vm` fails on encryption at host | Register `Microsoft.Compute/EncryptionAtHost` (pre-flight offers to) |
+| A soft-deleted Document Intelligence account blocks `core` | Pre-flight prints the recover and purge commands; choose one |
