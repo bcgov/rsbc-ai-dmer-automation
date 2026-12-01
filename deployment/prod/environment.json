@@ -1,0 +1,130 @@
+{
+  "_about": [
+    "Single source of truth for the PROD environment, read by every deployment/prod/params/*.bicepparam file and by scripts/provision/provision.sh.",
+    "{namespace} is replaced at deploy time with the landing-zone namespace from the LZ_NAMESPACE environment variable (kept out of the repo).",
+    "__SET_ME__ values must be filled in before provisioning; provision.sh refuses to run while any remain.",
+    "No secrets here: they are prompted for by provision.sh and written straight to the environment's Key Vault."
+  ],
+  "_skus": [
+    "SKUs and scaling are DEV's and TEST's (decided 2026-12-01), including di-processor scaling to zero (diProcessorMinReplicas 0).",
+    "Differences from TEST: own AI Hub PROD gateway and Mercury PROD URLs, CanNotDelete locks on (locks.enabled).",
+    "Options for later, not applied: Postgres General Purpose with zone-redundant HA, longer and geo-redundant backup (geo-redundancy can only be set when the server is created), autoGrow Enabled; Standard_ZRS storage with blob soft delete; zone-redundant Container Apps; di-processor min 1 replica."
+  ],
+  "environment": "prod",
+  "_keptOutOfRepo": "Not stored here (the repo is public): provision.sh looks up the subscription IDs from their names (<namespace>-<env> / <namespace>-tools) and takes the Mercury adapter root and AI Hub endpoint from MERCURY_BASE_URL and AI_HUB_ENDPOINT.",
+  "location": "canadacentral",
+  "instance": "001",
+  "resourceGroup": "rg-rsbc-dmer-prod",
+  "tags": {
+    "costCenter": "RSBC",
+    "owner": "RSBC-DMER",
+    "dataClassification": "protected-b"
+  },
+  "network": {
+    "vnetResourceGroup": "{namespace}-prod-networking",
+    "vnetName": "{namespace}-prod-vwan-spoke",
+    "addressSpace": "10.46.27.0/24",
+    "subnets": {
+      "bastion": "10.46.27.0/26",
+      "privateEndpoint": "10.46.27.64/27",
+      "intake": "10.46.27.96/27",
+      "containerApps": "10.46.27.128/26",
+      "orchestrator": "10.46.27.192/26"
+    },
+    "isolatedAddressPrefixes": [
+      "10.46.156.0/24",
+      "10.46.157.0/24"
+    ],
+    "isolatedEnvironments": "DEV (10.46.156.0/24) and TEST (10.46.157.0/24)"
+  },
+  "documentIntelligence": {
+    "sku": "S0",
+    "disableLocalAuth": true,
+    "customModelId": "rsbc-ocr-dmer-v9"
+  },
+  "storage": {
+    "sku": "Standard_LRS",
+    "blobSoftDeleteDays": 0,
+    "containers": [
+      "raw",
+      "extracted-dmer",
+      "normalized-dmer",
+      "rules",
+      "triage-policy"
+    ]
+  },
+  "runtimeStorage": {
+    "sku": "Standard_LRS",
+    "softDeleteDays": 7
+  },
+  "serviceBus": {
+    "sku": "Premium"
+  },
+  "postgres": {
+    "passwordAuthEnabled": false,
+    "skuName": "Standard_B2s",
+    "skuTier": "Burstable",
+    "storageSizeGB": 32,
+    "autoGrow": "Disabled",
+    "backupRetentionDays": 7,
+    "geoRedundantBackup": "Disabled",
+    "highAvailabilityMode": "Disabled",
+    "availabilityZone": "2"
+  },
+  "containerApps": {
+    "zoneRedundant": false,
+    "registry": {
+      "resourceGroup": "rg-rsbc-dmer-tools",
+      "name": "crrsbcdmersharedtools001",
+      "server": "crrsbcdmersharedtools001.azurecr.io"
+    },
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.14",
+    "diProcessorMinReplicas": 0
+  },
+  "openAi": {
+    "deployment": "gpt-5.1",
+    "apiVersion": "2024-12-01-preview"
+  },
+  "mercury": {
+    "pageSize": "10",
+    "dailyPollLimit": 1000,
+    "queue": "BOTH"
+  },
+  "functionApps": {
+    "publicNetworkAccess": "Disabled",
+    "basicPublishingCredentialsEnabled": false,
+    "pythonVersion": "3.12",
+    "pollSchedule": "0 */2 * * * *",
+    "maximumInstanceCount": {
+      "intake": 100,
+      "workflow": 10,
+      "driver": 10,
+      "reliability": 2
+    },
+    "triggersEnabled": false
+  },
+  "rules": {
+    "_about": "Uploaded to the data account at rules/active/rules.json and registered in rules_version (DEV runs the same file as 2026-06-12.2). The file is taken from git (the commit being provisioned), not the working tree, so line endings cannot change its checksum.",
+    "file": "services/rule-engine/rules/rules.json",
+    "version": "2026-06-12.2"
+  },
+  "reliability": {
+    "stageSlaMinutes": 30,
+    "stageSlaDriverMinutes": 720,
+    "sweeperMaxRepublish": 3
+  },
+  "monitoring": {
+    "alertsEnabled": true,
+    "_alertEmailAddresses": "Not stored here (the repo is public): provision.sh takes them from the ALERT_EMAIL_ADDRESSES environment variable, comma-separated."
+  },
+  "jumpbox": {
+    "vmName": "vm-rsbc-dmer-jumpbox-prod-001",
+    "bastionName": "bas-rsbc-dmer-shared-prod-001",
+    "vmSize": "Standard_DC2s_v3",
+    "adminUsername": "rsbc-dmer"
+  },
+  "locks": {
+    "enabled": true
+  },
+  "skusConfirmed": true
+}
