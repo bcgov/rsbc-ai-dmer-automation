@@ -62,6 +62,12 @@
     "postgresDatabase": {
       "value": "dmer"
     },
+    "keyVaultName": {
+      "value": "kv-rsbc-dmer-dev-001"
+    },
+    "dataStorageAccountName": {
+      "value": "stdmerdevcac001"
+    },
     "dlqDrainEnabled": {
       "value": true
     },
@@ -83,6 +89,9 @@
     "stageSlaMinutes": {
       "value": 30
     },
+    "stageSlaDriverMinutes": {
+      "value": 720
+    },
     "sweeperMaxRepublish": {
       "value": 3
     },
@@ -92,8 +101,11 @@
     "reconciliationSchedule": {
       "value": "0 0 13 * * *"
     },
+    "mercuryAuthTokenUrl": {
+      "value": "https://rsbc-dfp-icbc-adapter-dev.apps.silver.devops.gov.bc.ca/Authentication/token"
+    },
     "mercuryApiBaseUrl": {
-      "value": "https://func-mock-mercury-api-dev.azurewebsites.net/api/mercury/documents"
+      "value": "https://rsbc-dfp-icbc-adapter-dev.apps.silver.devops.gov.bc.ca/Dmers"
     },
     "mercuryQueue": {
       "value": "BOTH"
@@ -105,7 +117,7 @@
       "value": "rg-rsbc-dmer-dev"
     },
     "mercuryWriteApiBaseUrl": {
-      "value": "https://func-mock-mercury-api-dev.azurewebsites.net/api/mercury"
+      "value": "https://rsbc-dfp-icbc-adapter-dev.apps.silver.devops.gov.bc.ca"
     },
     "costCenter": {
       "value": "RSBC"

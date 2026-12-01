@@ -119,10 +119,17 @@ def test_sweeper_settings_default_and_from_app_settings(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     assert fa.sweeper_settings() == SweeperSettings()
+    defaults = fa.sweeper_settings()
+    # A driver's DMERs can be claimed on different days (the daily poll limit):
+    # its batch waits 12 hours, the stages 30 minutes.
+    assert defaults.driver_sla == timedelta(hours=12)
+    assert set(defaults.stage_sla.values()) == {timedelta(minutes=30)}
     monkeypatch.setenv("STAGE_SLA_EXTRACT_MINUTES", "45")
+    monkeypatch.setenv("STAGE_SLA_DRIVER_MINUTES", "90")
     monkeypatch.setenv("SWEEPER_MAX_REPUBLISH", "5")
     settings = fa.sweeper_settings()
     assert settings.stage_sla[PipelineStage.EXTRACT] == timedelta(minutes=45)
+    assert settings.driver_sla == timedelta(minutes=90)
     assert settings.max_republish == 5
 
 
