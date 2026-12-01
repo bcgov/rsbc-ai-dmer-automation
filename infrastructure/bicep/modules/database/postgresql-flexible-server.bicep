@@ -15,11 +15,14 @@
 // this module (see main.bicep's pattern for Document Intelligence/Storage),
 // not created here.
 //
-// AAD authentication capability is enabled (authConfig.activeDirectoryAuth),
-// but no formal AAD administrator is configured via the
-// Microsoft.DBforPostgreSQL/flexibleServers/administrators sub-resource —
-// deliberately not managed by this template, since it's tied to whichever
-// person bootstraps a given environment, not a fixed identity. This is a
+// AAD authentication capability is enabled (authConfig.activeDirectoryAuth).
+// A Microsoft Entra administrator is created only when `entraAdmin` is given
+// (Microsoft.DBforPostgreSQL/flexibleServers/administrators) -- TEST/PROD pass
+// the engineer who bootstraps the environment (later a group); DEV's admins
+// were added by hand and it passes none, so a DEV redeploy leaves them alone.
+// Password authentication is on by default (DEV); TEST/PROD turn it off
+// (`passwordAuthEnabled: false`, Entra-only -- the apps never use a password).
+// An Entra administrator is a
 // genuine prerequisite, not optional: confirmed by testing against a fresh
 // server that the password-authenticated admin login alone cannot bootstrap
 // per-service AAD roles (e.g. intake-processor's managed identity,
@@ -41,13 +44,18 @@ param location string = resourceGroup().location
 @description('Standard resource tags.')
 param tags object = {}
 
-@description('Administrator login username.')
-@minLength(1)
-param administratorLogin string
+@description('Password authentication on (DEV) or off (Entra-only, TEST/PROD). Off: no administrator login is set.')
+param passwordAuthEnabled bool = true
+
+@description('Administrator login username. Required when passwordAuthEnabled.')
+param administratorLogin string = ''
 
 @secure()
-@description('Administrator login password. Supply via a pipeline secret, never a parameters.json file.')
-param administratorLoginPassword string
+@description('Administrator login password. Required when passwordAuthEnabled. Supply via a pipeline secret, never a parameters.json file.')
+param administratorLoginPassword string = ''
+
+@description('Microsoft Entra administrator to create: { objectId, principalName, principalType (User | Group | ServicePrincipal) }. Empty: none is created (DEV, where the admins were added by hand).')
+param entraAdmin object = {}
 
 @description('PostgreSQL major version.')
 param postgresVersion string = '18'
@@ -67,6 +75,31 @@ param backupRetentionDays int = 7
 @description('Availability zone.')
 param availabilityZone string = '2'
 
+@description('Storage autogrow: Enabled or Disabled.')
+@allowed([
+  'Enabled'
+  'Disabled'
+])
+param autoGrow string = 'Disabled'
+
+@description('Geo-redundant backup: Enabled or Disabled (can only be set when the server is created).')
+@allowed([
+  'Enabled'
+  'Disabled'
+])
+param geoRedundantBackup string = 'Disabled'
+
+@description('High availability: Disabled, SameZone or ZoneRedundant (General Purpose or Memory Optimized tiers only).')
+@allowed([
+  'Disabled'
+  'SameZone'
+  'ZoneRedundant'
+])
+param highAvailabilityMode string = 'Disabled'
+
+@description('Standby zone for ZoneRedundant high availability; empty lets Azure choose.')
+param standbyAvailabilityZone string = ''
+
 resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   name: name
   location: location
@@ -77,27 +110,46 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   }
   properties: {
     version: postgresVersion
-    administratorLogin: administratorLogin
-    administratorLoginPassword: administratorLoginPassword // pragma: allowlist secret
+    administratorLogin: passwordAuthEnabled ? administratorLogin : null
+    administratorLoginPassword: passwordAuthEnabled ? administratorLoginPassword : null // pragma: allowlist secret
     authConfig: {
       activeDirectoryAuth: 'Enabled'
-      passwordAuth: 'Enabled' // pragma: allowlist secret
+      passwordAuth: passwordAuthEnabled ? 'Enabled' : 'Disabled' // pragma: allowlist secret
+      tenantId: subscription().tenantId
     }
     storage: {
       storageSizeGB: storageSizeGB
-      autoGrow: 'Disabled'
+      autoGrow: autoGrow
     }
     backup: {
       backupRetentionDays: backupRetentionDays
-      geoRedundantBackup: 'Disabled'
+      geoRedundantBackup: geoRedundantBackup
     }
-    highAvailability: {
-      mode: 'Disabled'
-    }
+    highAvailability: highAvailabilityMode == 'Disabled'
+      ? {
+          mode: 'Disabled'
+        }
+      : {
+          mode: highAvailabilityMode
+          standbyAvailabilityZone: empty(standbyAvailabilityZone) ? null : standbyAvailabilityZone
+        }
     network: {
       publicNetworkAccess: 'Disabled'
     }
     availabilityZone: availabilityZone
+  }
+}
+
+// The engineer (later a group) who runs migrations and creates the per-app
+// database principals (create-principal.sql) -- pgaadauth_create_principal
+// only works from a connection mapped to an Entra principal.
+resource entraAdministrator 'Microsoft.DBforPostgreSQL/flexibleServers/administrators@2024-08-01' = if (!empty(entraAdmin)) {
+  parent: server
+  name: entraAdmin.?objectId ?? 'none'
+  properties: {
+    principalName: entraAdmin.?principalName ?? ''
+    principalType: entraAdmin.?principalType ?? 'User'
+    tenantId: subscription().tenantId
   }
 }
 

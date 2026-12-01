@@ -32,7 +32,7 @@
 
 targetScope = 'resourceGroup'
 
-import { buildTags } from 'modules/shared/tags.bicep'
+import { buildProvenanceTags, buildTags } from 'modules/shared/tags.bicep'
 
 @description('Target environment: dev | test | prod')
 @allowed([
@@ -71,6 +71,12 @@ param privateEndpointSubnetId string
   'Disabled'
 ])
 param publicNetworkAccess string = 'Disabled'
+
+@description('Basic-auth (FTP/SCM) publishing credentials: true (DEV, unchanged) or false (TEST/PROD).')
+param basicPublishingCredentialsEnabled bool = true
+
+@description('Git commit the deployment is made from (tag deployedFrom).')
+param deployedFrom string = ''
 
 @description('Name of the existing storage account backing AzureWebJobsStorage and the deployment package container.')
 @minLength(1)
@@ -152,7 +158,10 @@ param owner string = 'RSBC-DMER'
 @description('Data classification tag value — DMER content is personal/medical information (FOIPPA).')
 param dataClassification string = 'protected-b'
 
-var serviceTags = buildTags(environment, 'driver-orchestrator', costCenter, owner, dataClassification)
+var serviceTags = union(
+  buildTags(environment, 'driver-orchestrator', costCenter, owner, dataClassification),
+  buildProvenanceTags(deployedFrom)
+)
 var serviceBusNamespaceName = split(serviceBusNamespaceFqdn, '.')[0]
 var serviceBusDataReceiverRoleId = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
 var serviceBusDataSenderRoleId = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
@@ -210,6 +219,7 @@ module functionApp 'modules/compute/function-app.bicep' = {
     hostingPlanName: hostingPlanName
     virtualNetworkSubnetId: virtualNetworkSubnetId
     publicNetworkAccess: publicNetworkAccess
+    basicPublishingCredentialsEnabled: basicPublishingCredentialsEnabled
     storageAccountName: runtimeStorageAccountName
     storageAccountResourceGroupName: runtimeStorageResourceGroupName
     blobDeniedContainerNames: runtimeStorageDeniedContainers
