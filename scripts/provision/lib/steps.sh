@@ -206,9 +206,12 @@ check_storage_names() {
 
 check_roles() {
     local roles
-    roles="$(az role assignment list --subscription "$SUBSCRIPTION_ID" --assignee "$SIGNED_IN_OID" --all \
-        --include-inherited --include-groups --query '[].roleDefinitionName' -o tsv 2>/dev/null | tr -d '\r' | sort -u)"
-    if ! grep -qx 'Owner' <<<"$roles"; then
+    # --include-groups needs Microsoft Graph; where it can't be reached (the
+    # jump boxes) the check is skipped rather than reported as missing Owner.
+    if ! roles="$(az role assignment list --subscription "$SUBSCRIPTION_ID" --assignee "$SIGNED_IN_OID" --all \
+            --include-inherited --include-groups --query '[].roleDefinitionName' -o tsv 2>/dev/null)"; then
+        info "Could not check your role assignments from here (Microsoft Graph unreachable); skipping that check."
+    elif ! grep -qx 'Owner' <<<"$(tr -d '\r' <<<"$roles" | sort -u)"; then
         warn "You do not appear to hold Owner on the $ENV subscription (roles seen: $(tr '\n' ',' <<<"$roles")). Steps that create role assignments may fail; activate your PIM role if you have one."
     fi
     exists az acr show --subscription "$REGISTRY_SUBSCRIPTION_ID" -g "$REGISTRY_RG" -n "$REGISTRY_NAME" \
@@ -372,7 +375,7 @@ step_operator_access() {
     for entry in "${OPERATOR_ROLES[@]}"; do
         IFS='|' read -r role type var <<<"$entry"
         scope="$(operator_scope "$type" "$var")"
-        if [[ -n "$(az role assignment list --assignee "$SIGNED_IN_OID" --role "$role" --scope "$scope" --query '[].id' -o tsv 2>/dev/null)" ]]; then
+        if [[ -n "$(role_assignment_ids "$SIGNED_IN_OID" "$role" "$scope")" ]]; then
             info "Already have '$role' on ${!var}"
             continue
         fi
@@ -387,17 +390,20 @@ verify_operator_access() {
     local entry role type var
     for entry in "${OPERATOR_ROLES[@]}"; do
         IFS='|' read -r role type var <<<"$entry"
-        [[ -n "$(az role assignment list --assignee "$SIGNED_IN_OID" --role "$role" --scope "$(operator_scope "$type" "$var")" --query '[].id' -o tsv 2>/dev/null)" ]] \
+        [[ -n "$(role_assignment_ids "$SIGNED_IN_OID" "$role" "$(operator_scope "$type" "$var")")" ]] \
             || { err "You do not have '$role' on ${!var}"; return 1; }
     done
 }
 
 revoke_operator_access() {
     signed_in_user
-    local entry role type var
+    local entry role type var ids
     for entry in "${OPERATOR_ROLES[@]}"; do
         IFS='|' read -r role type var <<<"$entry"
-        run az role assignment delete --assignee "$SIGNED_IN_OID" --role "$role" --scope "$(operator_scope "$type" "$var")" || true
+        ids="$(role_assignment_ids "$SIGNED_IN_OID" "$role" "$(operator_scope "$type" "$var")")"
+        [[ -n "$ids" ]] || { info "No '$role' on ${!var} to remove"; continue; }
+        # shellcheck disable=SC2086 # one id per word
+        run az role assignment delete --ids $ids || true
     done
 }
 
@@ -532,7 +538,7 @@ step_acr_pull() {
     deploy "group:$REGISTRY_RG@$REGISTRY_SUBSCRIPTION_ID" "prov-acr-pull-$ENV" "$PARAMS_DIR/acr-pull.bicepparam"
 }
 verify_acr_pull() {
-    [[ -n "$(az role assignment list --scope "$(registry_id)" --assignee "$(di_principal_id)" --role AcrPull --query '[].id' -o tsv 2>/dev/null)" ]]
+    [[ -n "$(role_assignment_ids "$(di_principal_id)" AcrPull "$(registry_id)")" ]]
 }
 
 step_di_processor() {

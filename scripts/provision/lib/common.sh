@@ -239,12 +239,32 @@ az_env() { az "$@" --subscription "$SUBSCRIPTION_ID"; }
 exists() { "$@" >/dev/null 2>&1; }
 
 signed_in_user() {
-    # Sets SIGNED_IN_OID and SIGNED_IN_UPN.
+    # Sets SIGNED_IN_OID and SIGNED_IN_UPN from the claims of the Azure
+    # Resource Manager token az already holds -- no Microsoft Graph call,
+    # which the environments' networks (the jump boxes) may not reach.
     local out
-    out="$(az ad signed-in-user show --query '[id, userPrincipalName]' -o tsv 2>/dev/null)" \
+    [[ "$(az account show --query user.type -o tsv 2>/dev/null | tr -d '\r')" == user ]] \
         || die "Run 'az login' as yourself (a user, not a service principal or the VM identity)."
-    SIGNED_IN_OID="$(sed -n 1p <<<"$out" | tr -d '\r')"
-    SIGNED_IN_UPN="$(sed -n 2p <<<"$out" | tr -d '\r')"
+    out="$(az account get-access-token --query accessToken -o tsv 2>/dev/null | tr -d '\r' | "$PY" -c '
+import base64, json, sys
+payload = sys.stdin.read().strip().split(".")[1]
+claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+print(claims.get("oid", ""))
+print(claims.get("upn") or claims.get("unique_name") or claims.get("preferred_username") or "")
+')" || die "Could not read your sign-in token; run 'az login' again."
+    SIGNED_IN_OID="$(sed -n 1p <<<"$out")"
+    SIGNED_IN_UPN="$(sed -n 2p <<<"$out")"
+    [[ -n "$SIGNED_IN_OID" && -n "$SIGNED_IN_UPN" ]] \
+        || die "Your sign-in token has no user id; run 'az login' as yourself."
+}
+
+# role_assignment_ids <principal-object-id> <role> <scope>: the ids of that
+# role assignment at exactly <scope>. Filters by object id rather than using
+# --assignee, and skips filling in principal names: both would call Microsoft
+# Graph, which the environments' networks may not reach.
+role_assignment_ids() {
+    az role assignment list --scope "$3" --role "$2" --fill-principal-name false \
+        --query "[?principalId=='$1'].id" -o tsv 2>/dev/null | tr -d '\r'
 }
 
 # True when this host's own address is in the environment's VNet range,

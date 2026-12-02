@@ -55,7 +55,11 @@ ask_typed "Delete TEST" "$RG" || die "Nothing deleted."
 principal="$(az identity show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_IDENTITY" --query principalId -o tsv 2>/dev/null | tr -d '\r' || true)"
 if [[ -n "$principal" ]]; then
     registry="/subscriptions/$REGISTRY_SUBSCRIPTION_ID/resourceGroups/$REGISTRY_RG/providers/Microsoft.ContainerRegistry/registries/$REGISTRY_NAME"
-    run az role assignment delete --assignee "$principal" --role AcrPull --scope "$registry" || warn "AcrPull assignment not removed; remove it by hand."
+    ids="$(role_assignment_ids "$principal" AcrPull "$registry")"
+    if [[ -n "$ids" ]]; then
+        # shellcheck disable=SC2086 # one id per word
+        run az role assignment delete --ids $ids || warn "AcrPull assignment not removed; remove it by hand."
+    fi
 fi
 
 # 2. The resource group
