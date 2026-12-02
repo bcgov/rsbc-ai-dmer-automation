@@ -782,9 +782,21 @@ step_verify() {
     done
     ( set -e; smoke_checks ) || failed=$((failed + 1))
     ((failed == 0)) || die "$failed check(s) failed; the environment is not marked provisioned."
-    run az group update --subscription "$SUBSCRIPTION_ID" -n "$RG" --set \
-        "tags.provisioningStatus=complete" "tags.provisionedCommit=$DEPLOYED_FROM" \
-        "tags.provisionedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o none
+    if verify_verify; then
+        ok "$RG is already marked provisioningStatus=complete."
+        return 0
+    fi
+    # Tagging is an Azure Resource Manager write, which needs an MFA sign-in;
+    # where that isn't allowed (the jump boxes), print it for the laptop.
+    if ! az tag update --resource-id "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RG" --operation merge \
+            --tags "provisioningStatus=complete" "provisionedCommit=$DEPLOYED_FROM" \
+            "provisionedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o none; then
+        err "Every check passed, but $RG could not be tagged from here (an Azure change needs an MFA sign-in)."
+        err "From your laptop, run:"
+        err "  MSYS_NO_PATHCONV=1 az tag update --resource-id /subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RG --operation merge --tags provisioningStatus=complete provisionedCommit=$DEPLOYED_FROM provisionedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        err "then, here: ./scripts/provision/provision.sh --env $ENV --only-step verify"
+        return 1
+    fi
 }
 verify_verify() {
     [[ "$(az group show --subscription "$SUBSCRIPTION_ID" -n "$RG" --query tags.provisioningStatus -o tsv 2>/dev/null | tr -d '\r')" == complete ]]

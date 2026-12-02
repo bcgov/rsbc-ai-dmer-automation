@@ -93,6 +93,20 @@ export LZ_NAMESPACE=<namespace>
 
 ### Half B: on the jump box
 
+> **Azure changes need an MFA sign-in, and Conditional Access doesn't allow one from the jump
+> box** (found on the first TEST run). Plain reads and data-plane work (Key Vault secrets,
+> Postgres, blob storage, Document Intelligence) work on the jump box without MFA; deployments
+> don't. So half B alternates between the two machines:
+>
+> | Order | Where | Command |
+> |---|---|---|
+> | 1 | Jump box | `--only-step reachability`, then `--only-step secrets` |
+> | 2 | Laptop | `--from-step container_apps_env` (runs `container_apps_env` … `monitoring`, then stops at `database`) |
+> | 3 | Jump box | `--from-step database` (runs `database`, `rules`, `di_model`; after the model hand-off, again from `di_model` through `verify`) |
+> | 4 | Laptop | Only if `verify` printed it: the `az tag update` command that marks the environment complete; then `--only-step verify` on the jump box |
+>
+> All commands are `./scripts/provision/provision.sh --env <env> …`.
+
 1. **Connect:** `./scripts/provision/jumpbox-vm.sh --env test status` prints the Bastion commands.
    SSH signs in as **you**, through Entra (`--auth-type AAD`). Password SSH is switched off on the
    jump box. The `operator_access` step gives you the Virtual Machine Administrator Login role it
