@@ -137,9 +137,14 @@ answered:
   the same rule.
 - **"Open"** is the V0001 `open` boolean: the activity upserts `ON CONFLICT (driver_key, open)` with
   `open = true`.
-- **Discrepancy recording**: `dmer_document.licence_mismatch` (V0005), alongside
-  `driver_resolved_by` (`MERCURY_SUPPLIED` / `LICENCE_LOOKUP` — the latter is the Decision Gateway's
-  `MAP_DRIVER` flag).
+- **Licence check** (decided 2026-12-01): when Mercury supplied the driver, the licence read off
+  the page must confirm it. A different licence (`LICENCE_MISMATCH`, also recorded as
+  `dmer_document.licence_mismatch`, V0005) or none readable (`LICENCE_NOT_VERIFIED`) sends the DMER
+  to Intake as an error naming both licences, in one transaction with attaching Mercury's driver
+  and counting the DMER into that driver's open batch — so the driver's other DMERs are decided
+  without it. The orchestrator then signals the driver through `RouteToManualReview` (already
+  routed, so it only signals). `driver_resolved_by` (`MERCURY_SUPPLIED` / `LICENCE_LOOKUP` — the
+  latter is the Decision Gateway's `MAP_DRIVER` flag) is recorded as before.
 - **Manual review**: `pipeline_status = MANUAL_REVIEW`, with the reason (`LICENCE_UNREADABLE`,
   `DRIVER_NOT_FOUND`, `DRIVER_AMBIGUOUS`) as the `DRIVER_LOOKUP` stage run's `error_code` and a
   `processing_error` row (`PERMANENT_BUSINESS`: the pipeline worked; I-12 sends these to a human).
@@ -263,7 +268,8 @@ for the recommended folder).
   `expected_document_count` does not, so it can over-count; it is only the first estimate.
 - **Which documents count toward `expected_document_count`**: DMERs whose status is `Uploaded`
   (decided 2026-11-19, replacing the empty-`dps_date` rule); configurable.
-- **Discrepancy recording**: implemented as `dmer_document.licence_mismatch` (V0005); confirm.
+- **Discrepancy handling**: decided 2026-12-01 — a licence that differs from, or can't confirm,
+  Mercury's driver goes to Intake as an error (see "Licence check" above).
 - **The I-12 Mercury comment for unresolvable licences**: Driver Lookup routes a document with no
   readable licence, no matching Mercury driver, or several, to `MANUAL_REVIEW` and ends its
   orchestration (this doc is followed over the architecture document, which instead creates a
