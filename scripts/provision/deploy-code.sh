@@ -47,6 +47,20 @@ DEPLOYED_FROM="$(git_commit)"
 info "Deploying the code at $DEPLOYED_FROM to $ENV."
 [[ "$ENV" == prod ]] && { ask_typed "Deploy this code to PROD" prod || die "Stopped."; }
 
+# pip for building the wheel. The jump box's system Python has none (no
+# python3-pip), so fall back to a venv of our own under .provision/.
+if "$PY" -m pip --version >/dev/null 2>&1; then
+    PIP=("$PY" -m pip)
+else
+    DEPLOY_VENV="$STATE_DIR/deploy-venv"
+    if [[ ! -x "$DEPLOY_VENV/bin/pip" ]]; then
+        info "No pip for $PY; creating $DEPLOY_VENV to build the wheel."
+        "$PY" -m venv "$DEPLOY_VENV" || die "Could not create $DEPLOY_VENV (sudo apt-get install -y python3-venv)."
+        "$DEPLOY_VENV/bin/pip" install -q --upgrade pip wheel || die "Could not install pip/wheel into $DEPLOY_VENV."
+    fi
+    PIP=("$DEPLOY_VENV/bin/pip")
+fi
+
 declare -A SERVICE=(
     [intake]=intake-processor [workflow]=workflow-orchestrator
     [driver]=driver-orchestrator [reliability]=reliability
@@ -61,12 +75,16 @@ for key in intake workflow driver reliability; do
     [[ -n "$ONLY" && "$ONLY" != "$key" ]] && continue
     service="${SERVICE[$key]}" app="${APP[$key]}"
     step_banner "$app (services/$service)"
+    # Each command ends in `|| exit 1`: set -e does not apply inside the
+    # `if ! ( ... )` this runs in, so a failed wheel build would otherwise
+    # still publish -- and the remote build then fails on the missing wheel.
     if ! (
-        set -Eeuo pipefail
-        cd "$REPO_ROOT/services/$service"
+        cd "$REPO_ROOT/services/$service" || exit 1
         rm -f dmer_common-*.whl
-        run "$PY" -m pip wheel ../../libs/dmer_common --no-deps -w . -q
-        run func azure functionapp publish "$app" --python
+        run "${PIP[@]}" wheel ../../libs/dmer_common --no-deps -w . -q || exit 1
+        wheel="$(grep -oE 'dmer_common-[^ ]+\.whl' requirements.txt | head -1)"
+        [[ -f "$wheel" ]] || { err "$wheel was not built; requirements.txt needs it."; exit 1; }
+        run func azure functionapp publish "$app" --python || exit 1
     ); then
         err "$app: publish failed (see above)."
         failed+=("$key")
