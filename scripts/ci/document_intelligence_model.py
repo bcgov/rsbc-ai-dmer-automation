@@ -133,6 +133,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 from azure.ai.documentintelligence import DocumentIntelligenceAdministrationClient
 from azure.ai.documentintelligence.models import (
@@ -142,6 +143,7 @@ from azure.ai.documentintelligence.models import (
     DocumentBuildMode,
     DocumentModelDetails,
 )
+from azure.core.credentials import AccessToken
 from azure.core.exceptions import ResourceNotFoundError
 from azure.identity import DefaultAzureCredential
 from azure.storage.blob import ContainerClient
@@ -306,7 +308,26 @@ def copy_model(
 EXIT_MODEL_MISSING = 3
 
 
-def _operator_client(endpoint: str) -> DocumentIntelligenceAdministrationClient:
+class _TokenFileCredential:
+    """A credential holding one access token read from a file -- for a jump
+    box where Conditional Access refuses ``az login``: the token is issued to
+    the person on their own machine (``az account get-access-token --resource
+    https://cognitiveservices.azure.com``) and carried over. Valid about an
+    hour; never printed."""
+
+    def __init__(self, path: str) -> None:
+        with open(path, encoding="utf-8") as handle:
+            self._token = handle.read().strip()
+        if not self._token:
+            raise ValueError(f"{path} holds no token")
+
+    def get_token(self, *scopes, **kwargs) -> AccessToken:
+        return AccessToken(self._token, int(time.time()) + 3000)
+
+
+def _operator_client(
+    endpoint: str, token_file: str | None = None
+) -> DocumentIntelligenceAdministrationClient:
     """A client for the commands a person runs from a jump box (status,
     authorize-copy, copy-authorized): as the signed-in person (``az login``),
     never the VM's own managed identity -- which DefaultAzureCredential would
@@ -315,7 +336,11 @@ def _operator_client(endpoint: str) -> DocumentIntelligenceAdministrationClient:
     instead of hanging."""
     return DocumentIntelligenceAdministrationClient(
         endpoint,
-        DefaultAzureCredential(exclude_managed_identity_credential=True),
+        (
+            _TokenFileCredential(token_file)
+            if token_file
+            else DefaultAzureCredential(exclude_managed_identity_credential=True)
+        ),
         connection_timeout=15,
         read_timeout=60,
         retry_total=2,
@@ -371,8 +396,11 @@ def authorize_copy(
     return 0
 
 
-def copy_authorized(endpoint: str, model_id: str, authorization_file: str) -> int:
-    """Source side of an isolated copy: copy model_id using a target's authorization."""
+def copy_authorized(
+    endpoint: str, model_id: str, authorization_file: str, token_file: str | None = None
+) -> int:
+    """Source side of an isolated copy: copy model_id using a target's authorization
+    (as the signed-in person, or with the access token in *token_file*)."""
     with open(authorization_file, encoding="utf-8") as handle:
         authorization = json.load(handle)
     target = authorization.get("targetResourceId", "the target account")
@@ -382,7 +410,7 @@ def copy_authorized(endpoint: str, model_id: str, authorization_file: str) -> in
             f"not '{model_id}'. Ask for a new one with the right --model-id."
         )
         return 2
-    client = _operator_client(endpoint)
+    client = _operator_client(endpoint, token_file)
     if get_existing_model(client, model_id) is None:
         print(f"Model '{model_id}' does not exist on the source {endpoint}.")
         return EXIT_MODEL_MISSING
@@ -513,6 +541,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     copy_authorized_parser.add_argument("--model-id", required=True)
     copy_authorized_parser.add_argument("--authorization", required=True)
+    copy_authorized_parser.add_argument(
+        "--token-file",
+        default=None,
+        help="File holding a Document Intelligence access token, for a machine "
+        "where az login isn't allowed (from: az account get-access-token "
+        "--resource https://cognitiveservices.azure.com --query accessToken -o tsv).",
+    )
 
     args = parser.parse_args(argv)
 
@@ -523,7 +558,9 @@ def main(argv: list[str] | None = None) -> int:
             args.target_endpoint, args.model_id, args.output, args.force
         )
     if args.command == "copy-authorized":
-        return copy_authorized(args.endpoint, args.model_id, args.authorization)
+        return copy_authorized(
+            args.endpoint, args.model_id, args.authorization, args.token_file
+        )
 
     if args.command == "build":
         build_model(
