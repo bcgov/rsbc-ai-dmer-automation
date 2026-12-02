@@ -21,7 +21,9 @@ orchestration ends:
   ``<activity>:RETRIES_EXHAUSTED`` -- the orchestrator can't see which
   dependency failed; the activity's logs and stage run can.
 
-Driver Lookup routes its own unresolvable documents.
+Driver Lookup routes its own unresolvable documents. When it does so with
+Mercury's driver attached (the page's licence doesn't confirm that driver),
+``RouteToManualReview`` is still called, only to signal the driver.
 """
 
 from __future__ import annotations
@@ -108,7 +110,23 @@ def document_orchestration(context: df.DurableOrchestrationContext):
             )
         )
     if driver.get("manual_review"):
-        return driver  # Driver Lookup already routed it
+        # Driver Lookup already routed it. A licence-check failure keeps
+        # Mercury's driver (the DMER is counted into that driver's batch):
+        # Route To Manual Review finds it already routed and signals the
+        # driver, so the driver's other DMERs are decided without it.
+        if driver.get("driver_key"):
+            yield from _manual_review(
+                context,
+                document_id,
+                trigger_input["extracted_blob_url"],
+                _failure(
+                    "DriverLookup",
+                    "PERMANENT_BUSINESS",
+                    f"DriverLookup:{driver['reason']}",
+                ),
+                retry,
+            )
+        return driver
 
     normalized, failure = yield from _call(
         context,

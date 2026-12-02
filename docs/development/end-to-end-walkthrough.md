@@ -431,8 +431,9 @@ result without calling Mercury or the LLM again.
    returns straight away. `dmer_stage_run` INSERT (`stage=DRIVER_LOOKUP`), `attempt_count+1`.
 2. **Which licence:**
    - Mercury supplied a driver at Ingest → use **that driver's licence**,
-     `driver_resolved_by = MERCURY_SUPPLIED`; `licence_mismatch = true` if the licence read off
-     the page differs.
+     `driver_resolved_by = MERCURY_SUPPLIED`. The licence read off the page must confirm it: if it
+     differs (`LICENCE_MISMATCH`) or none was read (`LICENCE_NOT_VERIFIED`), the DMER goes to
+     Intake as an error after step 4 (see step 5b).
    - Otherwise, a licence was read off the page → use it, `driver_resolved_by = LICENCE_LOOKUP`.
    - Otherwise → manual review `LICENCE_UNREADABLE` ([S9](#s9-the-driver-cant-be-identified)).
 3. **Mercury R4 `POST drivers/lookup`.** 0 drivers → `DRIVER_NOT_FOUND`; more than 1 →
@@ -446,6 +447,22 @@ result without calling Mercury or the LLM again.
    - `dmer_document`: `driver_key, driver_resolved_by, licence_mismatch` (status stays EXTRACTED);
    - `driver_evaluation`: open the driver's batch or attach to the open one —
      `INSERT (driver_key, open=true, expected_document_count, last_mercury_check_at) ON CONFLICT (driver_key) WHERE open DO UPDATE …`.
+
+5b. **`licence_check_failed`, one transaction** (the page doesn't confirm Mercury's driver; decided
+   2026-12-01) — the same driver and evaluation writes as step 5, then:
+   - stage run → FAILED, `error_code` `LICENCE_MISMATCH` / `LICENCE_NOT_VERIFIED`;
+     `licence_mismatch = true` for a mismatch;
+   - `dmer_document.pipeline_status` → MANUAL_REVIEW, **counted into the driver's open batch**
+     (`driver_evaluation_document`), so the driver's other DMERs are decided without it;
+   - `processing_error` (`DRIVER_LOOKUP`, `PERMANENT_BUSINESS`);
+   - `mercury_outbox` `UPDATE_OUTCOME` IN, `decided_by` FALLBACK: Error, Team - Intake, with
+     "Unable to AI process due to error. The licence number on the DMER form (‹form›) does not
+     match the licence of the driver this DMER is linked to in Mercury (‹Mercury›)." (or "…could
+     not be read, so it could not be checked against…") and the driver's names as read from the
+     form.
+
+   The activity returns `{"manual_review": true, "reason", "driver_key"}`; the orchestrator calls
+   `RouteToManualReview` only to signal the driver (the document is already routed).
 
 ### 8.2 NormalizeDmer — turn extracted text into typed facts
 

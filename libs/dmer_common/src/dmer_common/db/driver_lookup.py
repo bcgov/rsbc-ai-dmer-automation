@@ -46,6 +46,7 @@ from ._advisory import advisory_lock_session
 from .dmer_document import _pipeline_status_enum
 from .dmer_stage_run import dmer_stage_run
 from .driver import driver, normalize_licence_number
+from .driver_batch import count_into_open_batch
 from .mercury_outbox import fallback_comment, fallback_rows, queue_outbox_rows
 from .processing_error import FailureCategory, record_processing_error
 
@@ -107,6 +108,55 @@ MANUAL_REVIEW_REASONS: Final = {
 DRIVER_FILE_NOT_FOUND: Final = (
     "The driver's file could not be found or mapped in Mercury."
 )
+
+# The DMER is linked to a driver in Mercury, but the licence on the form
+# doesn't confirm it (decided 2026-12-01): the DMER goes to Intake as an
+# error instead of being decided with Mercury's driver. It is still counted
+# into that driver's batch, so the driver's other DMERs are decided without it.
+LICENCE_MISMATCH: Final = "LICENCE_MISMATCH"
+LICENCE_NOT_VERIFIED: Final = "LICENCE_NOT_VERIFIED"
+# The stored reason (stage run error_detail, processing_error message): no
+# licence in it. The Mercury note names both -- see licence_check_comment.
+LICENCE_CHECK_REASONS: Final = {
+    LICENCE_MISMATCH: (
+        "The licence on the DMER form differs from the licence of the driver "
+        "the DMER is linked to in Mercury."
+    ),
+    LICENCE_NOT_VERIFIED: (
+        "No readable licence on the DMER form to check against the driver the "
+        "DMER is linked to in Mercury."
+    ),
+}
+
+
+def licence_check_comment(
+    reason: str,
+    *,
+    mercury_licence: str,
+    form_licence: str | None,
+    form_driver: FormDriver | None = None,
+) -> str:
+    """The comment on a licence-check fallback: "Unable to AI process due to
+    error", the two licences (the form's and that of the driver Mercury
+    linked the DMER to), and the driver's names as read from the form (its
+    licence is already in the sentence). Goes to Mercury -- PII, never log it."""
+    if reason == LICENCE_MISMATCH:
+        detail = (
+            f"The licence number on the DMER form ({form_licence}) does not match "
+            f"the licence of the driver this DMER is linked to in Mercury "
+            f"({mercury_licence})."
+        )
+    elif reason == LICENCE_NOT_VERIFIED:
+        detail = (
+            "The licence number on the DMER form could not be read, so it could "
+            "not be checked against the licence of the driver this DMER is linked "
+            f"to in Mercury ({mercury_licence})."
+        )
+    else:
+        raise ValueError(f"unknown licence check reason {reason!r}")
+    names = replace(form_driver or FormDriver(), licence=None)
+    return fallback_comment(detail, form_driver_note(names))
+
 
 # Where the licence Driver Lookup searched Mercury with came from.
 _LICENCE_SOURCE: Final = {
@@ -210,7 +260,8 @@ class DriverLookupStateError(RuntimeError):
 
 @dataclass(frozen=True)
 class DriverLookupOutcome:
-    """A committed result: the driver, or the manual-review reason."""
+    """A committed result: the driver, or the manual-review reason (with the
+    driver for a licence-check failure, whose DMER is in that driver's batch)."""
 
     driver_key: str | None
     manual_review_reason: str | None = None
@@ -303,6 +354,15 @@ class DriverLookupRepository:
                         None,
                         DriverLookupOutcome(None, last[3]),
                     )
+                if last is not None and last[3] in LICENCE_CHECK_REASONS and driver_key:
+                    return DriverLookupRun(
+                        last[0],
+                        last[1],
+                        driver_key,
+                        None,
+                        None,
+                        DriverLookupOutcome(driver_key, last[3]),
+                    )
                 raise DriverLookupStateError()  # sent to review by another stage
             if status != _READY:
                 raise DriverLookupStateError()
@@ -382,62 +442,168 @@ class DriverLookupRepository:
         """Attach the driver and its open evaluation; returns
         ``(driver_key, driver_evaluation_id)``."""
         self._check_session()
-        licence = normalize_licence_number(mercury_driver.licence_number)
         async with self._conn.begin():
             await self._finish_stage(run_id, status=_SUCCEEDED, now=now)
-            values = {
-                "mercury_driver_id": mercury_driver.mercury_driver_id,
-                "first_name": mercury_driver.first_name,
-                "last_name": mercury_driver.last_name,
-                "last_synced_at": now,
-            }
-            driver_key = (
-                await self._conn.execute(
-                    pg_insert(driver)
-                    .values(licence_number=licence, **values)
-                    .on_conflict_do_update(
-                        index_elements=[driver.c.licence_number], set_=values
-                    )
-                    .returning(driver.c.driver_key)
-                )
-            ).scalar_one()
-            attached = await self._conn.execute(
+            return await self._attach(
+                mercury_driver=mercury_driver,
+                expected_document_count=expected_document_count,
+                resolved_by=resolved_by,
+                licence_mismatch=licence_mismatch,
+                now=now,
+            )
+
+    async def licence_check_failed(
+        self,
+        run_id: int,
+        *,
+        reason: str,
+        mercury_driver: MercuryDriver,
+        expected_document_count: int,
+        form_licence: str | None,
+        form_driver: FormDriver | None,
+        now: datetime,
+    ) -> tuple[str, str]:
+        """The DMER is linked to a driver in Mercury but the form's licence
+        doesn't confirm it (*reason*: :data:`LICENCE_MISMATCH` or
+        :data:`LICENCE_NOT_VERIFIED`). In one transaction: attach Mercury's
+        driver and open evaluation (as :meth:`attach_driver`), route the
+        document to ``MANUAL_REVIEW``, count it into the driver's open batch
+        (finished, so the Decision Gateway decides the driver's other DMERs
+        without waiting for it), record the processing error and queue its
+        error outcome for Intake with :func:`licence_check_comment`.
+
+        Returns ``(driver_key, driver_evaluation_id)``; the caller signals the
+        driver.
+        """
+        if reason not in LICENCE_CHECK_REASONS:
+            raise ValueError(f"unknown licence check reason {reason!r}")
+        self._check_session()
+        async with self._conn.begin():
+            await self._finish_stage(
+                run_id,
+                status=_FAILED,
+                now=now,
+                error_code=reason,
+                error_detail=LICENCE_CHECK_REASONS[reason],
+            )
+            driver_key, evaluation_id = await self._attach(
+                mercury_driver=mercury_driver,
+                expected_document_count=expected_document_count,
+                resolved_by=MERCURY_SUPPLIED,
+                licence_mismatch=reason == LICENCE_MISMATCH,
+                now=now,
+            )
+            routed = await self._conn.execute(
                 _document.update()
                 .where(
                     _document.c.id == self._document_id,
                     _document.c.pipeline_status == _READY,
                 )
-                .values(
-                    driver_key=driver_key,
-                    driver_resolved_by=resolved_by,
-                    licence_mismatch=licence_mismatch,
-                    updated_at=now,
-                )
-                .returning(_document.c.id)
+                .values(pipeline_status="MANUAL_REVIEW", updated_at=now)
+                .returning(_document.c.document_guid)
             )
-            if attached.first() is None:
+            guid = routed.scalar_one_or_none()
+            if guid is None:
                 raise DriverLookupStateError()
-            evaluation = {
-                "expected_document_count": expected_document_count,
-                "last_mercury_check_at": now,
-            }
-            evaluation_id = (
-                await self._conn.execute(
-                    pg_insert(_driver_evaluation)
-                    .values(
-                        driver_key=driver_key, open=True, **evaluation
-                    )  # status: WAITING
-                    # The one open evaluation per driver (V0009's partial
-                    # unique index); closed, decided batches don't conflict.
-                    .on_conflict_do_update(
-                        index_elements=["driver_key"],
-                        index_where=_driver_evaluation.c.open,
-                        set_=evaluation,
-                    )
-                    .returning(_driver_evaluation.c.id)
+            await count_into_open_batch(
+                self._conn,
+                driver_key=driver_key,
+                document_id=self._document_id,
+                now=now,
+            )
+            await record_processing_error(
+                self._conn,
+                document_id=self._document_id,
+                stage=_STAGE,
+                category=FailureCategory.PERMANENT_BUSINESS,
+                reason_code=reason,
+                message=LICENCE_CHECK_REASONS[reason],
+                now=now,
+            )
+            await queue_outbox_rows(
+                self._conn,
+                fallback_rows(
+                    source_id=f"{self._document_id}:FALLBACK",
+                    document_id=self._document_id,
+                    document_guid=str(guid),
+                    comment=licence_check_comment(
+                        reason,
+                        mercury_licence=normalize_licence_number(
+                            mercury_driver.licence_number
+                        ),
+                        form_licence=form_licence,
+                        form_driver=form_driver,
+                    ),
+                ),
+                now=now,
+            )
+            return driver_key, evaluation_id
+
+    async def _attach(
+        self,
+        *,
+        mercury_driver: MercuryDriver,
+        expected_document_count: int,
+        resolved_by: str,
+        licence_mismatch: bool,
+        now: datetime,
+    ) -> tuple[str, str]:
+        """Upsert the driver, attach it to the document and open (or update)
+        its evaluation, inside the caller's transaction."""
+        licence = normalize_licence_number(mercury_driver.licence_number)
+        values = {
+            "mercury_driver_id": mercury_driver.mercury_driver_id,
+            "first_name": mercury_driver.first_name,
+            "last_name": mercury_driver.last_name,
+            "last_synced_at": now,
+        }
+        driver_key = (
+            await self._conn.execute(
+                pg_insert(driver)
+                .values(licence_number=licence, **values)
+                .on_conflict_do_update(
+                    index_elements=[driver.c.licence_number], set_=values
                 )
-            ).scalar_one()
-            return str(driver_key), str(evaluation_id)
+                .returning(driver.c.driver_key)
+            )
+        ).scalar_one()
+        attached = await self._conn.execute(
+            _document.update()
+            .where(
+                _document.c.id == self._document_id,
+                _document.c.pipeline_status == _READY,
+            )
+            .values(
+                driver_key=driver_key,
+                driver_resolved_by=resolved_by,
+                licence_mismatch=licence_mismatch,
+                updated_at=now,
+            )
+            .returning(_document.c.id)
+        )
+        if attached.first() is None:
+            raise DriverLookupStateError()
+        evaluation = {
+            "expected_document_count": expected_document_count,
+            "last_mercury_check_at": now,
+        }
+        evaluation_id = (
+            await self._conn.execute(
+                pg_insert(_driver_evaluation)
+                .values(
+                    driver_key=driver_key, open=True, **evaluation
+                )  # status: WAITING
+                # The one open evaluation per driver (V0009's partial
+                # unique index); closed, decided batches don't conflict.
+                .on_conflict_do_update(
+                    index_elements=["driver_key"],
+                    index_where=_driver_evaluation.c.open,
+                    set_=evaluation,
+                )
+                .returning(_driver_evaluation.c.id)
+            )
+        ).scalar_one()
+        return str(driver_key), str(evaluation_id)
 
     async def manual_review(
         self,

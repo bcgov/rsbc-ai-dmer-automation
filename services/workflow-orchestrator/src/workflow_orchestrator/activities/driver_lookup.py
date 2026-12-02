@@ -4,8 +4,13 @@ See docs/development/stages/03-document-orchestration.md ("Activity: Resolve
 Driver"). First in the Document Orchestration: the Rule Engine counts the
 document toward the driver's evaluation, so both must exist before it runs.
 
-1. Mercury supplied a driver (Ingest set ``driver_key``): keep it. If the
-   licence read off the page differs, record the mismatch.
+1. Mercury supplied a driver (Ingest set ``driver_key``): the licence read off
+   the page must confirm it. If it differs (``LICENCE_MISMATCH``) or can't be
+   read (``LICENCE_NOT_VERIFIED``), the DMER goes to Intake as an error,
+   naming both licences (decided 2026-12-01) -- but it is still attached to
+   Mercury's driver and counted into that driver's batch, so the driver's
+   other DMERs are decided without waiting for it. The activity returns the
+   driver with the manual-review result; the orchestrator signals the driver.
 2. Otherwise use the licence read off the page -- none readable goes to
    ``MANUAL_REVIEW`` (I-12).
 3. Look the licence up with Mercury's ``POST drivers/lookup``: no driver,
@@ -21,7 +26,8 @@ carries the driver's licence, first name and surname as read from the form
 DMER is about.
 
 The licence number is never logged or returned (§9.2): the activity returns
-``{"driver_key": ...}`` or ``{"manual_review": true, "reason": ...}``.
+``{"driver_key": ...}``, ``{"manual_review": true, "reason": ...}``, or for a
+licence-check failure ``{"manual_review": true, "reason": ..., "driver_key": ...}``.
 """
 
 from __future__ import annotations
@@ -36,6 +42,8 @@ from dmer_common.db.driver_lookup import (
     DRIVER_AMBIGUOUS,
     DRIVER_NOT_FOUND,
     LICENCE_LOOKUP,
+    LICENCE_MISMATCH,
+    LICENCE_NOT_VERIFIED,
     LICENCE_UNREADABLE,
     MERCURY_SUPPLIED,
     DriverLookupBusyError,
@@ -112,8 +120,20 @@ def _mercury_driver(record: dict[str, Any]) -> MercuryDriver:
     )
 
 
-def _manual(reason: str) -> dict:
-    return {"manual_review": True, "reason": reason}
+def _manual(reason: str, driver_key: str | None = None) -> dict:
+    result = {"manual_review": True, "reason": reason}
+    if driver_key:
+        result["driver_key"] = driver_key
+    return result
+
+
+def licence_check(driver_licence: str, licence_read: str | None) -> str | None:
+    """Whether the page's licence confirms the driver Mercury linked the DMER
+    to: None when it does, else :data:`LICENCE_MISMATCH` (a different licence)
+    or :data:`LICENCE_NOT_VERIFIED` (none readable). Both are canonical."""
+    if not licence_read:
+        return LICENCE_NOT_VERIFIED
+    return None if licence_read == driver_licence else LICENCE_MISMATCH
 
 
 async def driver_lookup_activity(payload: dict) -> dict:
@@ -130,20 +150,15 @@ async def driver_lookup_activity(payload: dict) -> dict:
                     _log.info("driver lookup: returning committed result")
                     done = run.completed
                     if done.manual_review_reason:
-                        return _manual(done.manual_review_reason)
+                        return _manual(done.manual_review_reason, done.driver_key)
                     return {"driver_key": done.driver_key}
                 try:
+                    check = None
                     if run.driver_key and run.driver_licence:
                         licence, resolved_by = run.driver_licence, MERCURY_SUPPLIED
-                        mismatch = (
-                            bool(run.licence_read) and run.licence_read != licence
-                        )
+                        check = licence_check(licence, run.licence_read)
                     elif run.licence_read:
-                        licence, resolved_by, mismatch = (
-                            run.licence_read,
-                            LICENCE_LOOKUP,
-                            False,
-                        )
+                        licence, resolved_by = run.licence_read, LICENCE_LOOKUP
                     else:
                         return await _route_to_review(
                             repository, run.run_id, LICENCE_UNREADABLE, document_id
@@ -167,12 +182,36 @@ async def driver_lookup_activity(payload: dict) -> dict:
                         counted_types=settings.counted_document_types,
                         waiting_statuses=settings.waiting_document_statuses,
                     )
+                    if check:
+                        form_driver = await _run_sync(_form_driver, document_id)
+                        driver_key, evaluation_id = (
+                            await repository.licence_check_failed(
+                                run.run_id,
+                                reason=check,
+                                mercury_driver=_mercury_driver(drivers[0]),
+                                expected_document_count=expected,
+                                form_licence=run.licence_read,
+                                form_driver=form_driver,
+                                now=datetime.now(UTC),
+                            )
+                        )
+                        _log.warning(
+                            "driver lookup: page licence does not confirm Mercury's "
+                            "driver; routed to manual review",
+                            extra={
+                                "run_id": run.run_id,
+                                "reason": check,
+                                "driver_key": driver_key,
+                                "driver_evaluation_id": evaluation_id,
+                            },
+                        )
+                        return _manual(check, driver_key)
                     driver_key, evaluation_id = await repository.attach_driver(
                         run.run_id,
                         mercury_driver=_mercury_driver(drivers[0]),
                         expected_document_count=expected,
                         resolved_by=resolved_by,
-                        licence_mismatch=mismatch,
+                        licence_mismatch=False,
                         now=datetime.now(UTC),
                     )
                     _log.info(
@@ -182,14 +221,9 @@ async def driver_lookup_activity(payload: dict) -> dict:
                             "driver_key": driver_key,
                             "driver_evaluation_id": evaluation_id,
                             "resolved_by": resolved_by,
-                            "licence_mismatch": mismatch,
                             "expected_document_count": expected,
                         },
                     )
-                    if mismatch:
-                        _log.warning(
-                            "driver lookup: page licence differs from Mercury's driver"
-                        )
                     return {"driver_key": driver_key}
                 except Exception as exc:
                     try:
