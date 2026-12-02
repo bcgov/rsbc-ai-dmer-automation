@@ -697,6 +697,20 @@ DI_TOOL=scripts/ci/document_intelligence_model.py
 di_source_env() { [[ "$ENV" == test ]] && echo dev || echo test; }
 di_source_endpoint() { echo "https://di-rsbc-dmer-shared-$(di_source_env)-$INSTANCE.cognitiveservices.azure.com/"; }
 
+# The authorization file's expiry (UTC), if it exists and has 15+ minutes left;
+# empty otherwise.
+auth_expiry() {
+    [[ -f "$1" ]] || return 0
+    "$PY" - "$1" <<'EOF' 2>/dev/null || true
+import json, sys
+from datetime import datetime, timedelta, timezone
+expiry = json.load(open(sys.argv[1], encoding="utf-8")).get("expirationDateTime", "")
+when = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+if when - datetime.now(timezone.utc) > timedelta(minutes=15):
+    print(when.strftime("%Y-%m-%d %H:%M"))
+EOF
+}
+
 di_status() { timeout 180 "$PY" "$REPO_ROOT/$DI_TOOL" status --endpoint "$DOC_INTEL_ENDPOINT" --model-id "$DI_MODEL_ID"; }
 
 step_di_model() {
@@ -707,9 +721,14 @@ step_di_model() {
         rm -f "$authfile"
         return 0
     fi
-    if [[ ! -f "$authfile" ]] || [[ -n "$(find "$authfile" -mmin +2400 2>/dev/null)" ]]; then
+    # An authorization is short-lived (about an hour): reuse it only while it
+    # has at least 15 minutes left, otherwise ask for a new one.
+    local expires
+    expires="$(auth_expiry "$authfile")"
+    if [[ -z "$expires" ]]; then
         "$PY" "$REPO_ROOT/$DI_TOOL" authorize-copy --target-endpoint "$DOC_INTEL_ENDPOINT" \
             --model-id "$DI_MODEL_ID" --output "$authfile"
+        expires="$(auth_expiry "$authfile")"
     fi
     warn "Model $DI_MODEL_ID is not in $DOC_INTEL yet. Hand-off needed (the file is a one-off credential; do not paste it in chat or tickets):"
     cat >&2 <<EOF
@@ -723,7 +742,8 @@ step_di_model() {
      then delete the file there.
   3. Back here:  ./scripts/provision/provision.sh --env $ENV --from-step di_model
 
-  The authorization expires about 48 hours after it was created.
+  The authorization expires at ${expires:-an unknown time} (UTC); finish steps 1-2 before then.
+  If it expires first, just re-run step 3: a new one is created.
 EOF
     exit 3
 }

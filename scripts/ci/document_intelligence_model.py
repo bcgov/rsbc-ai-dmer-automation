@@ -103,7 +103,7 @@ Usage:
         --target-endpoint https://di-rsbc-dmer-shared-test-001.cognitiveservices.azure.com/ \\
         --model-id rsbc-ocr-dmer-v9 --output copy-authorization.json
     #   2. Carry copy-authorization.json to the SOURCE environment's jump box
-    #      (it grants a one-off copy into the target; valid ~48 hours), then:
+    #      (it grants a one-off copy into the target; short-lived, about an hour), then:
     python document_intelligence_model.py copy-authorized \\
         --endpoint https://di-rsbc-dmer-shared-dev-001.cognitiveservices.azure.com/ \\
         --model-id rsbc-ocr-dmer-v9 --authorization copy-authorization.json
@@ -365,7 +365,7 @@ def authorize_copy(
         json.dump(dict(authorization), handle)
     print(
         f"Copy authorization for '{model_id}' written to {output} (owner-only; "
-        f"expires {authorization.get('expirationDateTime', 'in ~48 hours')}). "
+        f"expires {authorization.get('expirationDateTime', 'in about an hour')}). "
         "Carry it to the source environment and run copy-authorized there."
     )
     return 0

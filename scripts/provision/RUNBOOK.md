@@ -152,7 +152,7 @@ two halves. The copy itself runs between the two accounts inside Azure.
 
 1. On the **TEST** jump box, `di_model` writes `.provision/di-copy-authorization-test.json`
    (owner-only) and stops with exit code 3. The file is a one-off credential for this copy. It
-   expires after about 48 hours.
+   expires after about an hour (the time is printed); re-running the step makes a new one.
 2. Move the file to the **DEV** jump box (`rsbc-ai-jumpbox`):
    - **Recommended:** open a Bastion tunnel to each jump box from your laptop
      (`az network bastion tunnel … --resource-port 22 --port 2222`) and `scp` the file across
