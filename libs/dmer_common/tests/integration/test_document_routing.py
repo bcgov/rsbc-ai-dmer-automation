@@ -149,7 +149,7 @@ def test_a_non_terminal_document_is_routed_with_its_reason(status):
             assert tuple(row) == ("NORMALIZE", "UNKNOWN", None, "fixed description", 0)
             # Not processed: Mercury is told (Error, Team - Intake).
             async with engine.connect() as conn:
-                (operation, payload, key) = (
+                operation, payload, key = (
                     await conn.execute(
                         text(
                             "SELECT operation::text, payload, idempotency_key "

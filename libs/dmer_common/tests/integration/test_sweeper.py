@@ -214,7 +214,7 @@ def test_a_document_that_keeps_stalling_goes_to_a_person():
                 "MANUAL_REVIEW",
             )
             # not processed: Mercury is told (Error, Team - Intake); no decision
-            (count, comment) = await _one(
+            count, comment = await _one(
                 engine,
                 "SELECT count(*), max(payload->>'comment') FROM mercury_outbox "
                 "WHERE document_id = :d AND operation = 'UPDATE_OUTCOME'",
@@ -290,7 +290,7 @@ def test_a_batch_still_stuck_after_every_re_signal_is_given_up_with_error_outcom
             assert (
                 await sweep_stale_evaluations(engine, settings=SETTINGS, now=now) == []
             )
-            (status, is_open, summary) = await _one(
+            status, is_open, summary = await _one(
                 engine,
                 "SELECT status::text, open, decision_summary FROM driver_evaluation "
                 "WHERE id = :e",
@@ -305,7 +305,7 @@ def test_a_batch_still_stuck_after_every_re_signal_is_given_up_with_error_outcom
                     d=doc,
                 )
                 assert doc_status == "MANUAL_REVIEW"
-                (count, decided_by) = await _one(
+                count, decided_by = await _one(
                     engine,
                     "SELECT count(*), max(payload->>'decided_by') FROM mercury_outbox "
                     "WHERE document_id = :d AND operation = 'UPDATE_OUTCOME'",
