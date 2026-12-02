@@ -66,7 +66,7 @@ restart_service() {
 # ---------------------------------------------------------------------------
 apt-get update
 
-apt-get install -y xfce4 xfce4-goodies xrdp
+apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11
 
 echo "gdm3 shared/default-x-display-manager select gdm3" | debconf-set-selections
 apt-get install -y ubuntu-desktop gdm3
@@ -91,8 +91,12 @@ adduser xrdp ssl-cert
 # 3. Default session: XFCE.
 #    Proven stable across this whole setup; GNOME is left available as an
 #    equally-supported option (switch-desktop.sh), not a fallback.
+#    dbus-launch gives each RDP login its own session bus: on the shared
+#    user bus, a login left running (RDP window closed, not logged out)
+#    makes the next xfce4-session see a session manager already there and
+#    exit at once -- a black screen and a disconnect (hit on TEST).
 # ---------------------------------------------------------------------------
-echo "xfce4-session" > "${HOME_DIR}/.xsession"
+echo "dbus-launch --exit-with-session xfce4-session" > "${HOME_DIR}/.xsession"
 
 # ---------------------------------------------------------------------------
 # 4. switch-desktop.sh -- flips which session xrdp launches on next login.
@@ -109,7 +113,7 @@ cat > "${HOME_DIR}/switch-desktop.sh" << 'SWITCHEOF'
 set -euo pipefail
 case "${1:-}" in
   xfce)
-    echo "xfce4-session" > "$HOME/.xsession"
+    echo "dbus-launch --exit-with-session xfce4-session" > "$HOME/.xsession"
     echo "Switched to XFCE. Reconnect via RDP to take effect."
     ;;
   gnome)
