@@ -293,7 +293,7 @@ verify_key_vault() {
 
 step_bastion() { deploy "group:$RG" prov-bastion "$PARAMS_DIR/bastion.bicepparam"; }
 verify_bastion() {
-    provisioning_state_is Succeeded az network bastion show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$BASTION"
+    provisioning_state_is Succeeded az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$BASTION" --resource-type Microsoft.Network/bastionHosts
 }
 
 jumpbox_setup_state() {
@@ -518,7 +518,7 @@ verify_secrets() {
 # --------------------------------------------------------------------------
 step_container_apps_env() { deploy "group:$RG" prov-container-apps-env "$PARAMS_DIR/container-apps-env.bicepparam"; }
 verify_container_apps_env() {
-    provisioning_state_is Succeeded az containerapp env show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$CAE"
+    provisioning_state_is Succeeded az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$CAE" --resource-type Microsoft.App/managedEnvironments
 }
 
 di_principal_id() {
@@ -546,9 +546,9 @@ step_di_processor() {
     deploy "group:$RG" prov-di-processor "$PARAMS_DIR/main.bicepparam"
 }
 verify_di_processor() {
-    provisioning_state_is Succeeded az containerapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_CONTAINER_APP" || return 1
+    provisioning_state_is Succeeded az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_CONTAINER_APP" --resource-type Microsoft.App/containerApps || return 1
     local revision
-    revision="$(az containerapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_CONTAINER_APP" --query properties.latestReadyRevisionName -o tsv | tr -d '\r')"
+    revision="$(az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_CONTAINER_APP" --resource-type Microsoft.App/containerApps --query properties.latestReadyRevisionName -o tsv | tr -d '\r')"
     [[ -n "$revision" ]] || { err "di-processor has no ready revision (image pull or Key Vault secret reference failing?)"; return 1; }
 }
 

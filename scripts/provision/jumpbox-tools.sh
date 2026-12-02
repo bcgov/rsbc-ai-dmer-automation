@@ -19,7 +19,12 @@ sudo apt-get install -y ca-certificates curl gnupg lsb-release git postgresql-cl
 if ! command -v az >/dev/null; then
     curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
 fi
-az extension add --name ssh --upgrade --only-show-errors || true
+# Extensions the scripts and the runbook commands use; anything else installs
+# itself without prompting.
+az config set extension.use_dynamic_install=yes_without_prompt --only-show-errors
+for extension in ssh bastion containerapp; do
+    az extension add --name "$extension" --upgrade --only-show-errors || true
+done
 az bicep install --only-show-errors || true
 
 python3 -m venv "$HOME/.venv-provision"
