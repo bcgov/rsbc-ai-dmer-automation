@@ -111,6 +111,34 @@ def test_a_document_driver_lookup_routed_to_manual_review_ends_there():
     assert _names(context) == ["DriverLookup"]
 
 
+@pytest.mark.parametrize("reason", ["LICENCE_MISMATCH", "LICENCE_NOT_VERIFIED"])
+def test_a_licence_check_failure_signals_mercurys_driver_then_ends(reason):
+    """Driver Lookup routed it with Mercury's driver attached: Route To Manual
+    Review (already routed, so it writes nothing) signals that driver so its
+    other DMERs are decided without this one; nothing else runs."""
+    context = _FakeContext(INPUT)
+    gen = orch.document_orchestration(context)
+    next(gen)
+    manual = {
+        "manual_review": True,
+        "reason": reason,
+        "driver_key": INPUT["driver_key"],
+    }
+    assert gen.send(manual) == (
+        "TASK",
+        "RouteToManualReview",
+        {
+            "document_id": DOC,
+            "blob_url": INPUT["extracted_blob_url"],
+            "stage": "DRIVER_LOOKUP",
+            "category": "PERMANENT_BUSINESS",
+            "reason": f"DriverLookup:{reason}",
+        },
+    )
+    assert _finish(gen, {"routed": False, "driver_signalled": True}) == manual
+    assert _names(context) == ["DriverLookup", "RouteToManualReview"]
+
+
 @pytest.mark.parametrize(
     "steps,failing",
     [

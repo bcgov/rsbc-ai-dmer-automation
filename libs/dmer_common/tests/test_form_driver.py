@@ -6,10 +6,14 @@ import pytest
 from dmer_common.db.driver_lookup import (
     DRIVER_AMBIGUOUS,
     DRIVER_NOT_FOUND,
+    LICENCE_CHECK_REASONS,
     LICENCE_LOOKUP,
+    LICENCE_MISMATCH,
+    LICENCE_NOT_VERIFIED,
     LICENCE_UNREADABLE,
     MANUAL_REVIEW_REASONS,
     MERCURY_SUPPLIED,
+    licence_check_comment,
     lookup_failure_note,
     unidentified_driver_comment,
 )
@@ -134,6 +138,59 @@ def test_the_driver_lookup_comment_names_the_forms_licence_searched_and_details(
         "Driver details as read from the DMER form: "
         "licence 01234567, first name Jo, surname Doe."
     )
+
+
+def test_a_licence_mismatch_comment_names_both_licences_and_the_forms_names():
+    comment = licence_check_comment(
+        LICENCE_MISMATCH,
+        mercury_licence="00000014",
+        form_licence="01000003",
+        form_driver=FormDriver(licence="1000003", first_name="Jo", last_name="Doe"),
+    )
+    # The form's licence is in the sentence, so the details give the names only.
+    assert comment == (
+        "Unable to AI process due to error. The licence number on the DMER form "
+        "(01000003) does not match the licence of the driver this DMER is linked "
+        "to in Mercury (00000014). "
+        "Driver details as read from the DMER form: first name Jo, surname Doe."
+    )
+
+
+def test_an_unreadable_form_licence_comment_names_mercurys_licence():
+    comment = licence_check_comment(
+        LICENCE_NOT_VERIFIED,
+        mercury_licence="00000014",
+        form_licence=None,
+        form_driver=FormDriver(first_name="Jo"),
+    )
+    assert comment == (
+        "Unable to AI process due to error. The licence number on the DMER form "
+        "could not be read, so it could not be checked against the licence of the "
+        "driver this DMER is linked to in Mercury (00000014). "
+        "Driver details as read from the DMER form: first name Jo."
+    )
+
+
+@pytest.mark.parametrize("form_driver", [None, FormDriver()])
+def test_a_licence_check_comment_without_the_forms_names_ends_after_the_licences(
+    form_driver,
+):
+    comment = licence_check_comment(
+        LICENCE_MISMATCH,
+        mercury_licence="00000014",
+        form_licence="01000003",
+        form_driver=form_driver,
+    )
+    assert comment.endswith("linked to in Mercury (00000014).")
+
+
+def test_licence_check_reasons_are_stored_without_a_licence_and_are_known():
+    assert set(LICENCE_CHECK_REASONS) == {LICENCE_MISMATCH, LICENCE_NOT_VERIFIED}
+    assert not set(LICENCE_CHECK_REASONS) & set(MANUAL_REVIEW_REASONS)
+    for message in LICENCE_CHECK_REASONS.values():
+        assert not any(ch.isdigit() for ch in message)
+    with pytest.raises(ValueError):
+        licence_check_comment(DRIVER_NOT_FOUND, mercury_licence="1", form_licence="2")
 
 
 def test_the_driver_lookup_comment_names_mercurys_licence_and_a_different_form():
