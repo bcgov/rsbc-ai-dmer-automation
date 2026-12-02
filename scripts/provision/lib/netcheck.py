@@ -42,7 +42,9 @@ def main(argv: list[str]) -> int:
             network = ipaddress.ip_network(host)
             address = local_address_toward(network)
             inside = ipaddress.ip_address(address) in network
-            print(f"this host uses {address} ({'inside' if inside else 'outside'} {network})")
+            print(
+                f"this host uses {address} ({'inside' if inside else 'outside'} {network})"
+            )
             return 0 if inside else 1
         if command in ("is-private", "in-range"):
             addresses = resolve(host)
@@ -53,19 +55,25 @@ def main(argv: list[str]) -> int:
                 network = ipaddress.ip_network(argv[2])
                 good = all(ipaddress.ip_address(a) in network for a in addresses)
                 wanted = f"addresses in {network}"
-            print(f"{host} -> {', '.join(addresses)} ({'ok' if good else 'expected ' + wanted})")
+            print(
+                f"{host} -> {', '.join(addresses)} ({'ok' if good else 'expected ' + wanted})"
+            )
             return 0 if good else 1
         if command == "tcp":
-            with socket.create_connection((host, int(argv[2])), timeout=TIMEOUT_SECONDS):
+            with socket.create_connection(
+                (host, int(argv[2])), timeout=TIMEOUT_SECONDS
+            ):
                 pass
             print(f"{host}:{argv[2]} reachable")
             return 0
         if command == "tls":
             port = int(argv[2]) if len(argv) > 2 else 443
             context = ssl.create_default_context()
-            with socket.create_connection((host, port), timeout=TIMEOUT_SECONDS) as raw:
-                with context.wrap_socket(raw, server_hostname=host):
-                    pass
+            with (
+                socket.create_connection((host, port), timeout=TIMEOUT_SECONDS) as raw,
+                context.wrap_socket(raw, server_hostname=host),
+            ):
+                pass
             print(f"{host}:{port} TLS ok")
             return 0
     except (OSError, ValueError) as exc:

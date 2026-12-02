@@ -308,7 +308,9 @@ EXIT_MODEL_MISSING = 3
 
 def model_status(endpoint: str, model_id: str) -> int:
     """Print whether model_id exists on endpoint; 0 if it does, 3 if not."""
-    client = DocumentIntelligenceAdministrationClient(endpoint, DefaultAzureCredential())
+    client = DocumentIntelligenceAdministrationClient(
+        endpoint, DefaultAzureCredential()
+    )
     existing = get_existing_model(client, model_id)
     if existing is None:
         print(f"Model '{model_id}' not found on {endpoint}.")
@@ -320,7 +322,9 @@ def model_status(endpoint: str, model_id: str) -> int:
     return 0
 
 
-def authorize_copy(target_endpoint: str, model_id: str, output: str, force: bool) -> int:
+def authorize_copy(
+    target_endpoint: str, model_id: str, output: str, force: bool
+) -> int:
     """Target side of an isolated copy: write a copy authorization to `output`.
 
     The authorization lets the source account copy one model into this
@@ -338,7 +342,9 @@ def authorize_copy(target_endpoint: str, model_id: str, output: str, force: bool
                 "authorize. Pass --force to delete it and authorize a fresh copy."
             )
             return 0
-        print(f"--force set: deleting existing model '{model_id}' on {target_endpoint}.")
+        print(
+            f"--force set: deleting existing model '{model_id}' on {target_endpoint}."
+        )
         client.delete_model(model_id)
 
     authorization = client.authorize_model_copy(AuthorizeCopyRequest(model_id=model_id))
@@ -364,12 +370,16 @@ def copy_authorized(endpoint: str, model_id: str, authorization_file: str) -> in
             f"not '{model_id}'. Ask for a new one with the right --model-id."
         )
         return 2
-    client = DocumentIntelligenceAdministrationClient(endpoint, DefaultAzureCredential())
+    client = DocumentIntelligenceAdministrationClient(
+        endpoint, DefaultAzureCredential()
+    )
     if get_existing_model(client, model_id) is None:
         print(f"Model '{model_id}' does not exist on the source {endpoint}.")
         return EXIT_MODEL_MISSING
     result = client.begin_copy_model_to(model_id=model_id, body=authorization).result()
-    print(f"Copied model_id={result.model_id} from {endpoint} to {target.split('/')[-1]}.")
+    print(
+        f"Copied model_id={result.model_id} from {endpoint} to {target.split('/')[-1]}."
+    )
     return 0
 
 
@@ -487,7 +497,9 @@ def main(argv: list[str] | None = None) -> int:
         "using an authorization file from authorize-copy.",
     )
     copy_authorized_parser.add_argument(
-        "--endpoint", required=True, help="Source Document Intelligence account endpoint."
+        "--endpoint",
+        required=True,
+        help="Source Document Intelligence account endpoint.",
     )
     copy_authorized_parser.add_argument("--model-id", required=True)
     copy_authorized_parser.add_argument("--authorization", required=True)
@@ -497,7 +509,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "status":
         return model_status(args.endpoint, args.model_id)
     if args.command == "authorize-copy":
-        return authorize_copy(args.target_endpoint, args.model_id, args.output, args.force)
+        return authorize_copy(
+            args.target_endpoint, args.model_id, args.output, args.force
+        )
     if args.command == "copy-authorized":
         return copy_authorized(args.endpoint, args.model_id, args.authorization)
 

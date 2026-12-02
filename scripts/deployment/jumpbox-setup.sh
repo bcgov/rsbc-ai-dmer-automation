@@ -39,6 +39,21 @@ QUEUE_VIEWER_RAW_URL="${2:?queueViewerRawUrl argument required}"
 HOME_DIR="/home/${ADMIN_USERNAME}"
 
 export DEBIAN_FRONTEND=noninteractive
+# needrestart (run by apt after installs) would otherwise restart services
+# itself, racing this script's own restarts: on a new TEST VM (2026-12-01) it
+# cancelled "systemctl restart xrdp" and failed the extension. List only.
+export NEEDRESTART_MODE=l
+
+# Restart a service, retrying: a restart can still be cancelled by a job the
+# system queued meanwhile.
+restart_service() {
+  local attempt
+  for attempt in 1 2 3; do
+    systemctl restart "$1" && return 0
+    sleep 5
+  done
+  systemctl restart "$1"
+}
 
 # ---------------------------------------------------------------------------
 # 1. Desktop environments -- both XFCE and GNOME, switchable (see step 4).
@@ -158,8 +173,8 @@ chown -R "${ADMIN_USERNAME}:${ADMIN_USERNAME}" \
   "${HOME_DIR}/.local" \
   "${HOME_DIR}/Desktop"
 
-systemctl restart xrdp
-systemctl restart xrdp-sesman
+restart_service xrdp
+restart_service xrdp-sesman
 
 # ---------------------------------------------------------------------------
 # 9. SSH: no password login (MCSB IM.6, "Authentication to Linux machines

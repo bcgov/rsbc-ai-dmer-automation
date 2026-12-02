@@ -30,9 +30,9 @@ declare -A STEP_DESC=(
     [key_vault]="Key Vault + private endpoint + di-processor read access (key-vault.bicep)"
     [bastion]="Azure Bastion, kept permanently (jumpbox.bicep, Bastion only)"
     [jumpbox_vm]="Jump box VM; prompts for its admin password (jumpbox.bicep, VM only)"
-    [operator_access]="Your own data-plane roles: Key Vault Secrets Officer, Storage Blob Data Contributor (data account), Cognitive Services User (DI)"
+    [operator_access]="Your own data-plane roles: Key Vault Secrets Officer, Storage Blob Data Contributor (data account), Cognitive Services User (DI), Virtual Machine Administrator Login (jump box SSH)"
     [reachability]="Private DNS has the private endpoints; registry, Entra, Mercury, AI Hub and package sites are reachable"
-    [secrets]="Key Vault secrets mercury-api-key and azure-openai-api-key (prompted; expiry 89 days; content type)"
+    [secrets]="Key Vault secrets mercury-api-key and azure-openai-api-key (prompted; expiry 89 days; content type)"  # pragma: allowlist secret
     [container_apps_env]="Container Apps environment (container-apps-env.bicep)"
     [acr_pull]="AcrPull for the di-processor identity on the shared tools registry (acr-pull.bicep)"
     [di_processor]="di-processor Container App (main.bicep with di-processor)"
@@ -265,7 +265,7 @@ verify_core() {
     provisioning_state_is Succeeded az storage account show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DATA_STORAGE" \
         || { err "Storage $DATA_STORAGE not Succeeded"; return 1; }
     exists az identity show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_IDENTITY" || { err "Identity $DI_IDENTITY missing"; return 1; }
-    exists az postgres flexible-server db show --subscription "$SUBSCRIPTION_ID" -g "$RG" -s "$POSTGRES" -d "$POSTGRES_DB" \
+    exists az postgres flexible-server db show --subscription "$SUBSCRIPTION_ID" -g "$RG" -s "$POSTGRES" -n "$POSTGRES_DB" \
         || { err "Database $POSTGRES_DB missing"; return 1; }
 }
 
@@ -293,12 +293,43 @@ verify_bastion() {
     provisioning_state_is Succeeded az network bastion show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$BASTION"
 }
 
+jumpbox_setup_state() {
+    az vm extension show --subscription "$SUBSCRIPTION_ID" -g "$RG" --vm-name "$JUMPBOX_VM" -n jumpbox-setup \
+        --query provisioningState -o tsv 2>/dev/null | tr -d '\r'
+}
+
+# Re-run the VM's setup script (the jumpbox-setup CustomScript extension) with
+# the same settings jumpbox-vm.bicep gives it, forcing a new run. Settings go
+# through files, so no quoting problems; nothing in them is secret.
+rerun_jumpbox_setup() {
+    local base="https://raw.githubusercontent.com/bcgov/rsbc-ai-dmer-automation/main/scripts"
+    local settings protected
+    settings="$(mktemp)"; protected="$(mktemp)"
+    printf '{"fileUris": ["%s/deployment/jumpbox-setup.sh"]}' "$base" >"$settings"
+    printf '{"commandToExecute": "bash jumpbox-setup.sh '"'"'%s'"'"' '"'"'%s/debug/sb_queue_viewer.py'"'"'"}' \
+        "$JUMPBOX_ADMIN" "$base" >"$protected"
+    run az vm extension set --subscription "$SUBSCRIPTION_ID" -g "$RG" --vm-name "$JUMPBOX_VM" \
+        --name CustomScript --publisher Microsoft.Azure.Extensions --version 2.1 \
+        --extension-instance-name jumpbox-setup \
+        --settings "@$(native_path "$settings")" --protected-settings "@$(native_path "$protected")" \
+        --force-update -o none
+    local rc=$?
+    rm -f "$settings" "$protected"
+    return "$rc"
+}
+
 step_jumpbox_vm() {
     if exists az vm show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$JUMPBOX_VM" && [[ "${FORCE:-false}" != true ]]; then
+        if [[ "$(jumpbox_setup_state)" == Failed ]]; then
+            warn "Jump box $JUMPBOX_VM exists but its setup script failed; running the setup again (a few minutes)."
+            [[ "${WHAT_IF:-false}" == true ]] && return 0
+            rerun_jumpbox_setup
+            return
+        fi
         info "Jump box $JUMPBOX_VM already exists; not redeploying (its admin password cannot be changed by a deployment). Use --force to re-apply the template with the same password."
         return 0
     fi
-    [[ "${WHAT_IF:-false}" == true ]] && { export JUMPBOX_ADMIN_PASSWORD='WhatIf-Placeholder-1'; deploy "group:$RG" prov-jumpbox-vm "$PARAMS_DIR/jumpbox-vm.bicepparam"; return; }
+    [[ "${WHAT_IF:-false}" == true ]] && { export JUMPBOX_ADMIN_PASSWORD='WhatIf-Placeholder-1'; deploy "group:$RG" prov-jumpbox-vm "$PARAMS_DIR/jumpbox-vm.bicepparam"; return; }  # pragma: allowlist secret
     info "Choose the jump box's local admin password ($JUMPBOX_ADMIN). It is not stored anywhere: keep it in your password manager."
     local password
     while true; do
@@ -331,6 +362,7 @@ OPERATOR_ROLES=(
     "Key Vault Secrets Officer|Microsoft.KeyVault/vaults|KEY_VAULT"
     "Storage Blob Data Contributor|Microsoft.Storage/storageAccounts|DATA_STORAGE"
     "Cognitive Services User|Microsoft.CognitiveServices/accounts|DOC_INTEL"
+    "Virtual Machine Administrator Login|Microsoft.Compute/virtualMachines|JUMPBOX_VM"
 )
 operator_scope() { echo "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RG/providers/$1/${!2}"; }
 

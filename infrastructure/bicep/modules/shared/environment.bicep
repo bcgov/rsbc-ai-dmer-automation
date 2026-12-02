@@ -61,7 +61,7 @@ func environmentIds(env object, namespace string) object => {
   logAnalyticsId: appResourceId(env, 'Microsoft.OperationalInsights/workspaces', resourceName('log', 'shared', env.environment, env.instance))
   containerAppsEnvironmentName: resourceName('cae', 'shared', env.environment, env.instance)
   containerAppsEnvironmentId: appResourceId(env, 'Microsoft.App/managedEnvironments', resourceName('cae', 'shared', env.environment, env.instance))
-  openAiApiKeySecretUri: 'https://kv-rsbc-dmer-${env.environment}-${env.instance}.vault.azure.net/secrets/azure-openai-api-key'
+  openAiApiKeySecretUri: 'https://kv-rsbc-dmer-${env.environment}-${env.instance}.vault.azure.net/secrets/azure-openai-api-key'  // pragma: allowlist secret
   // Function Apps (names as in DEV: func-rsbc-dmer-<app>-<env>, plans asp-rsbc-dmer-<app>-<env>-<inst>).
   functionAppNames: {
     intake: 'func-rsbc-dmer-intake-processor-${env.environment}'

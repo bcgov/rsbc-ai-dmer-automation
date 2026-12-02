@@ -179,7 +179,9 @@ load_runtime_values() {
 git_commit() {
     local sha dirty=''
     sha="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
-    [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && dirty='-dirty'
+    # Only changes to tracked files count: untracked notes or drafts in the
+    # checkout don't change what is deployed.
+    [[ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ]] && dirty='-dirty'
     echo "$sha$dirty"
 }
 
@@ -327,8 +329,10 @@ deployment_succeeded() {
 
 provisioning_state_is() {
     # provisioning_state_is <expected> <az show command...>
+    # az returns provisioningState at the top level for some types (Log
+    # Analytics, storage, Bastion, VMs) and under properties for others.
     local expected="$1"; shift
     local state
-    state="$("$@" --query properties.provisioningState -o tsv 2>/dev/null | tr -d '\r')"
+    state="$("$@" --query 'provisioningState || properties.provisioningState' -o tsv 2>/dev/null | tr -d '\r')"
     [[ "$state" == "$expected" ]]
 }

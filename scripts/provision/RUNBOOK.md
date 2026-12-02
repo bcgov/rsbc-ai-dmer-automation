@@ -94,7 +94,10 @@ export LZ_NAMESPACE=<namespace>
 ### Half B: on the jump box
 
 1. **Connect:** `./scripts/provision/jumpbox-vm.sh --env test status` prints the Bastion commands.
-   RDP (Windows) or SSH, with the local account `rsbc-dmer` and the password you chose.
+   SSH signs in as **you**, through Entra (`--auth-type AAD`). Password SSH is switched off on the
+   jump box. The `operator_access` step gives you the Virtual Machine Administrator Login role it
+   needs, which can take a few minutes to apply. The local account `rsbc-dmer` and its password
+   are for the RDP desktop only.
 2. **Get the code** at the same commit you used in half A:
    `git clone https://github.com/bcgov/rsbc-ai-dmer-automation.git && cd rsbc-ai-dmer-automation && git checkout <commit>`
 3. **Install the tools (first time only):** `./scripts/provision/jumpbox-tools.sh`, then

@@ -47,13 +47,14 @@ case "$ACTION" in
         cat <<EOF
 
 Connect (Bastion $BASTION; start the VM first if it is deallocated):
-  RDP desktop, local account $JUMPBOX_ADMIN:
-    az network bastion rdp --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id
-  SSH with the local account:
-    az network bastion ssh --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id --auth-type password --username $JUMPBOX_ADMIN
+  SSH as yourself (Entra; needs Virtual Machine Administrator Login on the VM,
+  which provision.sh's operator_access step gives you; password SSH is off):
+    MSYS_NO_PATHCONV=1 az network bastion ssh --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id --auth-type AAD
+  RDP desktop (Windows), local account $JUMPBOX_ADMIN and its password:
+    MSYS_NO_PATHCONV=1 az network bastion rdp --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id
   Forward local port 5433 to Postgres (then connect to 127.0.0.1:5433, sslmode=require):
-    az network bastion ssh --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id \\
-        --auth-type password --username $JUMPBOX_ADMIN -- -N -L 127.0.0.1:5433:$POSTGRES_HOST:5432
+    MSYS_NO_PATHCONV=1 az network bastion ssh --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id \\
+        --auth-type AAD -- -N -L 127.0.0.1:5433:$POSTGRES_HOST:5432
 EOF
         ;;
 esac
