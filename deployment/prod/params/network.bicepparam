@@ -32,8 +32,18 @@ param environment = env.environment
 param location = env.location
 param instance = env.instance
 param vnetName = ids.vnetName
-param subnetPrefixes = env.network.subnets
-param isolatedAddressPrefixes = env.network.isolatedAddressPrefixes
+// The address ranges are kept out of the public repo too: provision.sh sets
+// the five subnet ranges (derived from VNET_ADDRESS_SPACE) and
+// ISOLATED_ADDRESS_PREFIXES (comma-separated).
+var isolated = readEnvironmentVariable('ISOLATED_ADDRESS_PREFIXES', '')
+param subnetPrefixes = {
+  bastion: readEnvironmentVariable('SUBNET_BASTION_PREFIX', '')
+  privateEndpoint: readEnvironmentVariable('SUBNET_PE_PREFIX', '')
+  intake: readEnvironmentVariable('SUBNET_INTAKE_PREFIX', '')
+  containerApps: readEnvironmentVariable('SUBNET_CAE_PREFIX', '')
+  orchestrator: readEnvironmentVariable('SUBNET_ORCH_PREFIX', '')
+}
+param isolatedAddressPrefixes = empty(isolated) ? [] : split(isolated, ',')
 
 param costCenter = env.tags.costCenter
 param owner = env.tags.owner

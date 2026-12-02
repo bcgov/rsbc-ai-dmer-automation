@@ -49,12 +49,15 @@ the jump box. The smoke checks confirm that both machines used the same Mercury 
 | `MERCURY_BASE_URL` | The Mercury adapter root for the environment, `https://<host>` with no path. The script adds DEV's paths (`/Authentication/token`, `/Dmers`, `/drivers`). |
 | `AI_HUB_ENDPOINT` | The AI Services Hub endpoint for the environment. PROD must use the PROD gateway; the script refuses a test or dev gateway for PROD. |
 | `ALERT_EMAIL_ADDRESSES` | Alert recipients, comma-separated. Leave it empty for no email. |
+| `VNET_ADDRESS_SPACE` | The landing-zone spoke VNet's range, a `/24` (from the platform team). The five subnets always use the same layout within it: Bastion `.0/26`, private endpoints `.64/27`, intake `.96/27`, Container Apps `.128/26`, orchestrators `.192/26`. Pre-flight checks it against the VNet. |
+| `ISOLATED_ADDRESS_PREFIXES` | The other environments' ranges, comma-separated (TEST: DEV's and PROD's; PROD: DEV's and TEST's). The NSGs deny traffic to and from them. |
+| `JUMPBOX_ADMIN_USERNAME` | The jump box's local admin account (RDP only). Lower case; not a name Azure reserves (`admin`, `root`, ...). |
 
 As a guard against a mix-up between environments, the TEST Mercury host must contain `-test.`
 and the PROD host `-prod.`. `--force` overrides the guard.
 
-**Asked of the platform team, from the environment's VNet range (TEST `10.46.157.0/24`,
-PROD `10.46.27.0/24`), outbound 443**
+**Asked of the platform team, from the environment's VNet range (`VNET_ADDRESS_SPACE`),
+outbound 443**
 - The shared tools registry `crrsbcdmersharedtools001.azurecr.io` (private endpoint in the tools VNet).
 - The environment's Mercury adapter and AI Hub gateway (the hosts in `MERCURY_BASE_URL` and
   `AI_HUB_ENDPOINT`).
@@ -110,13 +113,26 @@ export LZ_NAMESPACE=<namespace>
 1. **Connect:** `./scripts/provision/jumpbox-vm.sh --env test status` prints the Bastion commands.
    SSH signs in as **you**, through Entra (`--auth-type AAD`). Password SSH is switched off on the
    jump box. The `operator_access` step gives you the Virtual Machine Administrator Login role it
-   needs, which can take a few minutes to apply. The local account `rsbc-dmer` and its password
-   are for the RDP desktop only.
+   needs, which can take a few minutes to apply. The VM's local admin account (`jumpbox.adminUsername` in
+   `environment.json`) and its password are for the RDP desktop only.
+   - On the laptop, clear any proxy first (`unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy
+     ALL_PROXY all_proxy`). A leftover proxy setting makes `az network bastion` fail with
+     "Unable to connect to proxy".
+   - **SSH and RDP are different accounts with different home folders:** SSH is you
+     (`/home/<upn>`); RDP is the local admin account (`/home/<admin>`). A checkout, tools or `az login` in
+     one aren't in the other.
+   - **End an RDP session with Log Out**, not by closing the window. A session left running
+     keeps its memory, and on a jump box set up before the `dbus-launch` fix it makes the next RDP
+     login show a black screen and disconnect (fix: `sudo loginctl terminate-user <admin>`).
 2. **Get the code** at the same commit you used in half A:
    `git clone https://github.com/bcgov/rsbc-ai-dmer-automation.git && cd rsbc-ai-dmer-automation && git checkout <commit>`
-3. **Install the tools (first time only):** `./scripts/provision/jumpbox-tools.sh`, then
-   `source ~/.venv-provision/bin/activate`.
-4. **Sign in as yourself:** `az login --use-device-code`. Use your own account, not the VM's identity.
+3. **Install the tools (first time only, per account):** `./scripts/provision/jumpbox-tools.sh`,
+   then `source ~/.venv-provision/bin/activate`. **Activate the venv in every new terminal**: the
+   system `python3` has no `pip` and none of the provisioning packages.
+4. **Sign in as yourself:** `az login --use-device-code`. Use your own account, not the VM's
+   identity. If the device-code sign-in is refused in the SSH session (seen on TEST), sign in from
+   a terminal on the RDP desktop instead (`az login` opens Firefox there) and run the jump box
+   steps from that terminal.
 5. **Pick up where half A stopped.** The state file stays on your laptop, so first rebuild it here
    from Azure, then continue:
 
@@ -175,6 +191,10 @@ When DEV trains a new model (v10 and so on), repeat this and update
 
 The same as TEST, with these differences:
 
+- **Merge to `main` first.** The jump box VM downloads `scripts/deployment/jumpbox-setup.sh`
+  from `main` when it is created (`setupScriptRawUrl` in `jumpbox.bicep`), not from your
+  checkout. The fixes found on TEST (needrestart, RDP session bus) reach a new VM only once they
+  are on `main`.
 - **Gates before anything changes:**
   - TEST must carry `provisioningStatus=complete`;
   - your checkout must have no uncommitted changes;
@@ -221,13 +241,30 @@ secure deployment parameters.
 
 ## After provisioning
 
-- **Deploy the code** to the four Function Apps (the `app-package-*` containers) and confirm
-  di-processor's image tag. Then run `./scripts/provision/smoke-test.sh --env <env>` on the jump box.
+- **Deploy the code** to the four Function Apps, on the jump box (their deployment endpoints
+  are private), from the commit you mean to deploy:
+  ```bash
+  export LZ_NAMESPACE=<namespace>
+  ./scripts/provision/deploy-code.sh --env test                  # all four
+  ./scripts/provision/deploy-code.sh --env test --app workflow   # or one: intake|workflow|driver|reliability
+  ```
+  It builds the `dmer_common` wheel (in a venv under `.provision/` if there is no `pip`) and
+  publishes with a remote build. Each app should end `published; N functions listed` (intake 3,
+  workflow 7, driver 1, reliability 4). Confirm di-processor's image tag, then run
+  `./scripts/provision/smoke-test.sh --env <env>` on the jump box.
 - **Switch the pipeline on** by re-running the four Function App steps with triggers enabled:
   ```bash
   TRIGGERS_ENABLED=true ./scripts/provision/provision.sh --env test --from-step func_intake
   ```
   This also re-runs the later steps, which is harmless. Use `--only-step` four times if you prefer.
+- **Pause or resume taking new DMERs** (intake's poll only; everything already picked up keeps
+  processing), from the laptop:
+  ```bash
+  az functionapp config appsettings set --subscription <sub> -g rg-rsbc-dmer-<env> \
+      -n func-rsbc-dmer-intake-processor-<env> --settings AzureWebJobs.dmer_poll.Disabled=true   # false to resume
+  ```
+  Changing a setting restarts the app, so one more poll can still run in the minute after
+  pausing (seen on TEST). Check the logs before assuming nothing new came in.
 - **Remove your extra roles:** `./scripts/provision/provision.sh --env test --revoke-operator-access`.
 - **Secrets expire after 89 days.** The smoke test warns at 14 days. Rotate with
   `./scripts/provision/provision.sh --env test --only-step secrets --rotate-secrets`.
@@ -261,3 +298,7 @@ recover it, with its secrets.
 | `rules`: registered with a different file | `rules.json` changed: set a new `rules.version` (e.g. `2026-06-12.3`) in `environment.json` |
 | `jumpbox_vm` fails on encryption at host | Register `Microsoft.Compute/EncryptionAtHost` (pre-flight offers to) |
 | A soft-deleted Document Intelligence account blocks `core` | Pre-flight prints the recover and purge commands; choose one |
+| `az network bastion`: "Unable to connect to proxy" / "500 Internal Privoxy Error" | A proxy variable is set in the laptop shell; `unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy` |
+| RDP: black screen, then disconnect | A session of the local admin account is still running: `sudo loginctl terminate-user <admin>` from an SSH session, then reconnect |
+| `jumpbox_vm`: setup extension failed (package/service restart clash) | The step re-runs only the setup; if it keeps failing, the VM got a `jumpbox-setup.sh` from `main` without the needrestart fix: merge to `main` first |
+| `deploy-code.sh`: remote build "No such file … dmer_common-….whl" | The wheel wasn't built: pull the latest branch (the script now stops before publishing), or activate the provisioning venv |

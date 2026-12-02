@@ -91,7 +91,7 @@ preflight() {
     space="$(az network vnet show --subscription "$SUBSCRIPTION_ID" -g "$VNET_RG" -n "$VNET_NAME" \
         --query 'addressSpace.addressPrefixes' -o tsv 2>/dev/null | tr -d '\r')" \
         || die "Cannot read VNet $VNET_NAME in $VNET_RG. Is LZ_NAMESPACE right?"
-    grep -qx "$VNET_ADDRESS_SPACE" <<<"$space" || die "VNet address space is '$space', environment.json expects $VNET_ADDRESS_SPACE."
+    grep -qx "$VNET_ADDRESS_SPACE" <<<"$space" || die "VNet address space is '$space', VNET_ADDRESS_SPACE is $VNET_ADDRESS_SPACE (fix: export it, or edit/delete $VALUES_FILE)."
     check_subnet_ranges || problems=$((problems + 1))
 
     check_providers

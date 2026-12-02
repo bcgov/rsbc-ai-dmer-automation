@@ -117,6 +117,51 @@ load_env() {
     SUBSCRIPTION_ID="$(subscription_id_for "$ENV")"
     REGISTRY_SUBSCRIPTION_ID="$(subscription_id_for tools)"
     export LZ_NAMESPACE AZURE_SUBSCRIPTION_ID="$SUBSCRIPTION_ID"
+    load_private_values
+}
+
+# private_value VAR "prompt": a value kept out of the public repo. Taken from
+# the environment, else from .provision/<env>.values (git-ignored, this machine
+# only), else asked for once and saved there.
+private_value() {
+    local var="$1" prompt="$2" current
+    [[ -n "${!var+set}" ]] && return 0
+    if [[ -f "$VALUES_FILE" ]] && grep -q "^$var=" "$VALUES_FILE"; then
+        printf -v "$var" '%s' "$(sed -n "s/^$var=//p" "$VALUES_FILE" | tail -1)"
+        return 0
+    fi
+    read -r -p "$prompt: " current </dev/tty
+    printf -v "$var" '%s' "$current"
+    ( umask 077; printf '%s=%s\n' "$var" "$current" >>"$VALUES_FILE" )
+}
+
+# load_private_values (part of load_env): the environment's VNet range, which
+# every script needs (in_vnet), and the five subnet ranges derived from it.
+#   VNET_ADDRESS_SPACE  the landing-zone spoke's /24, e.g. 10.x.y.0/24
+# The subnets always use the same layout within that /24: bastion .0/26,
+# private endpoints .64/27, intake .96/27, Container Apps .128/26,
+# orchestrators .192/26. Pre-flight checks the range against the VNet itself.
+# Also reads JUMPBOX_ADMIN_USERNAME if it is already known (without asking).
+load_private_values() {
+    private_value VNET_ADDRESS_SPACE "VNet address range for $ENV (the landing-zone spoke's /24)"
+    local subnets
+    subnets="$("$PY" - "$VNET_ADDRESS_SPACE" <<'EOF'
+import ipaddress, sys
+try:
+    net = ipaddress.ip_network(sys.argv[1].strip(), strict=True)
+except ValueError as exc:
+    sys.exit(str(exc))
+if net.version != 4 or net.prefixlen != 24 or not net.is_private:
+    sys.exit("not a private IPv4 /24")
+base = net.network_address
+print(*(f"{base + offset}/{length}" for offset, length in ((0, 26), (64, 27), (96, 27), (128, 26), (192, 26))))
+EOF
+)" || die "VNET_ADDRESS_SPACE '$VNET_ADDRESS_SPACE' must be a private IPv4 /24 (fix it: export the variable, or edit/delete $VALUES_FILE)."
+    read -r SUBNET_BASTION_PREFIX SUBNET_PE_PREFIX SUBNET_INTAKE_PREFIX SUBNET_CAE_PREFIX SUBNET_ORCH_PREFIX <<<"$subnets"
+    export VNET_ADDRESS_SPACE SUBNET_BASTION_PREFIX SUBNET_PE_PREFIX SUBNET_INTAKE_PREFIX SUBNET_CAE_PREFIX SUBNET_ORCH_PREFIX
+    local known=''
+    [[ -f "$VALUES_FILE" ]] && known="$(sed -n 's/^JUMPBOX_ADMIN_USERNAME=//p' "$VALUES_FILE" | tail -1)"
+    JUMPBOX_ADMIN="${JUMPBOX_ADMIN_USERNAME:-$known}"
 }
 
 # Subscription IDs are not in the (public) repo: find the one named
@@ -133,29 +178,40 @@ subscription_id_for() {
 #   MERCURY_BASE_URL       Mercury adapter root, e.g. https://<adapter-host>
 #   AI_HUB_ENDPOINT        AI Services Hub gateway endpoint
 #   ALERT_EMAIL_ADDRESSES  alert recipients, comma-separated (may be empty)
-# Taken from the environment, else from .provision/<env>.values (git-ignored,
-# this machine only), else asked for once and saved there. Checked against the
-# environment, so a TEST value cannot be used for PROD by mistake.
+#   JUMPBOX_ADMIN_USERNAME the jump box's local admin account (RDP)
+#   ISOLATED_ADDRESS_PREFIXES  the other environments' ranges the NSGs deny,
+#                          comma-separated (TEST: DEV's and PROD's; PROD: DEV's and TEST's)
+# Each via private_value (environment, else .provision/<env>.values, else asked
+# once). Checked, so a TEST value cannot be used for PROD by mistake.
 load_runtime_values() {
-    local entry var prompt current
-    for entry in "MERCURY_BASE_URL|Mercury adapter root URL for $ENV (https://host, no path)" \
-                 "AI_HUB_ENDPOINT|AI Services Hub endpoint for $ENV" \
-                 "ALERT_EMAIL_ADDRESSES|Alert email addresses for $ENV (comma-separated; blank for none)"; do
-        var="${entry%%|*}" prompt="${entry#*|}"
-        [[ -n "${!var+set}" ]] && continue                     # already in the environment
-        if [[ -f "$VALUES_FILE" ]] && grep -q "^$var=" "$VALUES_FILE"; then
-            printf -v "$var" '%s' "$(sed -n "s/^$var=//p" "$VALUES_FILE" | tail -1)"
-            continue
-        fi
-        read -r -p "$prompt: " current </dev/tty
-        printf -v "$var" '%s' "$current"
-        ( umask 077; printf '%s=%s\n' "$var" "$current" >>"$VALUES_FILE" )
-    done
+    private_value MERCURY_BASE_URL "Mercury adapter root URL for $ENV (https://host, no path)"
+    private_value AI_HUB_ENDPOINT "AI Services Hub endpoint for $ENV"
+    private_value ALERT_EMAIL_ADDRESSES "Alert email addresses for $ENV (comma-separated; blank for none)"
+    private_value JUMPBOX_ADMIN_USERNAME "Jump box local admin account name for $ENV"
+    private_value ISOLATED_ADDRESS_PREFIXES "Address ranges $ENV must be isolated from (the other environments' /24s, comma-separated)"
     MERCURY_BASE_URL="${MERCURY_BASE_URL%/}" AI_HUB_ENDPOINT="${AI_HUB_ENDPOINT%/}"
+    ISOLATED_ADDRESS_PREFIXES="$(tr -d '[:space:]' <<<"$ISOLATED_ADDRESS_PREFIXES")"
+    JUMPBOX_ADMIN="$JUMPBOX_ADMIN_USERNAME"
 
     local problems=()
     [[ "$MERCURY_BASE_URL" =~ ^https://[^/]+$ ]] || problems+=("MERCURY_BASE_URL must be https://<host> with no path")
     [[ "$AI_HUB_ENDPOINT" =~ ^https://[^[:space:]]+$ ]] || problems+=("AI_HUB_ENDPOINT must be an https URL")
+    # Azure's Linux admin name rules, and its reserved names.
+    [[ "$JUMPBOX_ADMIN_USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] \
+        || problems+=("JUMPBOX_ADMIN_USERNAME must be lower case letters, digits, '-' or '_' (at most 32)")
+    case "$JUMPBOX_ADMIN_USERNAME" in
+        admin|administrator|root|user|guest|test|azureuser|sys|daemon)
+            problems+=("JUMPBOX_ADMIN_USERNAME '$JUMPBOX_ADMIN_USERNAME' is reserved by Azure") ;;
+    esac
+    "$PY" - "$VNET_ADDRESS_SPACE" "$ISOLATED_ADDRESS_PREFIXES" <<'EOF' || problems+=("ISOLATED_ADDRESS_PREFIXES must be one or more private IPv4 ranges, comma-separated, not overlapping VNET_ADDRESS_SPACE")
+import ipaddress, sys
+try:
+    own = ipaddress.ip_network(sys.argv[1])
+    others = [ipaddress.ip_network(p, strict=True) for p in sys.argv[2].split(",")]
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if all(o.version == 4 and o.is_private and not o.overlaps(own) for o in others) else 1)
+EOF
     case "$ENV" in
         test)
             [[ "$MERCURY_BASE_URL" == *-test.* ]] || problems+=("MERCURY_BASE_URL does not look like Mercury TEST (expected '-test.' in the host)")
@@ -173,7 +229,7 @@ load_runtime_values() {
     fi
     MERCURY_TOKEN_URL="$MERCURY_BASE_URL/Authentication/token"
     OPENAI_ENDPOINT="$AI_HUB_ENDPOINT"
-    export MERCURY_BASE_URL AI_HUB_ENDPOINT ALERT_EMAIL_ADDRESSES
+    export MERCURY_BASE_URL AI_HUB_ENDPOINT ALERT_EMAIL_ADDRESSES JUMPBOX_ADMIN_USERNAME ISOLATED_ADDRESS_PREFIXES
 }
 
 git_commit() {

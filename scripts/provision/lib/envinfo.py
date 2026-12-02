@@ -13,8 +13,9 @@ when any value still starts with __SET_ME__. Keys starting with "_" are notes
 and are not checked.
 
 Not in environment.json (the repo is public) and so not printed here: the
-subscription IDs (common.sh looks them up by name) and the Mercury / AI Hub
-URLs (common.sh load_runtime_values).
+subscription IDs (common.sh looks them up by name), the Mercury / AI Hub
+URLs, the address ranges and the jump box admin name (common.sh
+load_private_values / load_runtime_values).
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def main() -> int:
 
     env, loc, inst = cfg["environment"], cfg["location"], cfg["instance"]
     region = region_abbreviation(loc)
-    net, subnets = cfg["network"], cfg["network"]["subnets"]
+    net = cfg["network"]
     registry = cfg["containerApps"]["registry"]
     funcs = {
         "INTAKE": f"func-rsbc-dmer-intake-processor-{env}",
@@ -75,12 +76,6 @@ def main() -> int:
         "RG": cfg["resourceGroup"],
         "VNET_RG": net["vnetResourceGroup"].replace("{namespace}", namespace),
         "VNET_NAME": net["vnetName"].replace("{namespace}", namespace),
-        "VNET_ADDRESS_SPACE": net["addressSpace"],
-        "SUBNET_BASTION_PREFIX": subnets["bastion"],
-        "SUBNET_PE_PREFIX": subnets["privateEndpoint"],
-        "SUBNET_INTAKE_PREFIX": subnets["intake"],
-        "SUBNET_CAE_PREFIX": subnets["containerApps"],
-        "SUBNET_ORCH_PREFIX": subnets["orchestrator"],
         "SUBNET_BASTION": "AzureBastionSubnet",
         "SUBNET_PE": f"snet-rsbc-dmer-pe-{env}-{inst}",
         "SUBNET_INTAKE": f"snet-rsbc-dmer-intake-processor-{env}",
@@ -103,7 +98,6 @@ def main() -> int:
         "CAE": resource_name("cae", "shared", env, inst),
         "JUMPBOX_VM": cfg["jumpbox"]["vmName"],
         "BASTION": cfg["jumpbox"]["bastionName"],
-        "JUMPBOX_ADMIN": cfg["jumpbox"]["adminUsername"],
         "REGISTRY_RG": registry["resourceGroup"],
         "REGISTRY_NAME": registry["name"],
         "REGISTRY_SERVER": registry["server"],
@@ -113,7 +107,6 @@ def main() -> int:
         "LOCKS_ENABLED": str(cfg["locks"]["enabled"]).lower(),
         "SKUS_CONFIRMED": str(cfg.get("skusConfirmed", False)).lower(),
         "TRIGGERS_ENABLED_DEFAULT": str(cfg["functionApps"]["triggersEnabled"]).lower(),
-        "ISOLATED_PREFIXES": " ".join(net["isolatedAddressPrefixes"]),
     }
     for key, name in funcs.items():
         values[f"FUNC_{key}"] = name

@@ -50,7 +50,7 @@ Connect (Bastion $BASTION; start the VM first if it is deallocated):
   SSH as yourself (Entra; needs Virtual Machine Administrator Login on the VM,
   which provision.sh's operator_access step gives you; password SSH is off):
     MSYS_NO_PATHCONV=1 az network bastion ssh --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id --auth-type AAD
-  RDP desktop (Windows), local account $JUMPBOX_ADMIN and its password:
+  RDP desktop (Windows), local account ${JUMPBOX_ADMIN:-<admin>} and its password:
     MSYS_NO_PATHCONV=1 az network bastion rdp --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id
   Forward local port 5433 to Postgres (then connect to 127.0.0.1:5433, sslmode=require):
     MSYS_NO_PATHCONV=1 az network bastion ssh --subscription $SUBSCRIPTION_ID -g $RG -n $BASTION --target-resource-id $vm_id \\

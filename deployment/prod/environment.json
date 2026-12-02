@@ -11,7 +11,7 @@
     "Options for later, not applied: Postgres General Purpose with zone-redundant HA, longer and geo-redundant backup (geo-redundancy can only be set when the server is created), autoGrow Enabled; Standard_ZRS storage with blob soft delete; zone-redundant Container Apps; di-processor min 1 replica."
   ],
   "environment": "prod",
-  "_keptOutOfRepo": "Not stored here (the repo is public): provision.sh looks up the subscription IDs from their names (<namespace>-<env> / <namespace>-tools) and takes the Mercury adapter root and AI Hub endpoint from MERCURY_BASE_URL and AI_HUB_ENDPOINT.",
+  "_keptOutOfRepo": "Not stored here (the repo is public): provision.sh looks up the subscription IDs from their names (<namespace>-<env> / <namespace>-tools) and takes the Mercury adapter root and AI Hub endpoint from MERCURY_BASE_URL and AI_HUB_ENDPOINT; the address ranges and the jump box admin name likewise (see network._addressRanges, jumpbox._adminUsername). Each is taken from the environment variable, else from .provision/<env>.values, else asked for once.",
   "location": "canadacentral",
   "instance": "001",
   "resourceGroup": "rg-rsbc-dmer-prod",
@@ -23,19 +23,7 @@
   "network": {
     "vnetResourceGroup": "{namespace}-prod-networking",
     "vnetName": "{namespace}-prod-vwan-spoke",
-    "addressSpace": "10.46.27.0/24",
-    "subnets": {
-      "bastion": "10.46.27.0/26",
-      "privateEndpoint": "10.46.27.64/27",
-      "intake": "10.46.27.96/27",
-      "containerApps": "10.46.27.128/26",
-      "orchestrator": "10.46.27.192/26"
-    },
-    "isolatedAddressPrefixes": [
-      "10.46.156.0/24",
-      "10.46.157.0/24"
-    ],
-    "isolatedEnvironments": "DEV (10.46.156.0/24) and TEST (10.46.157.0/24)"
+    "_addressRanges": "Not stored here (the repo is public): provision.sh takes the VNet range from VNET_ADDRESS_SPACE (a /24, split into the five subnets by a fixed layout) and the ranges to isolate from from ISOLATED_ADDRESS_PREFIXES (comma-separated)."
   },
   "documentIntelligence": {
     "sku": "S0",
@@ -121,7 +109,7 @@
     "vmName": "vm-rsbc-dmer-jumpbox-prod-001",
     "bastionName": "bas-rsbc-dmer-shared-prod-001",
     "vmSize": "Standard_DC2s_v3",
-    "adminUsername": "rsbc-dmer"
+    "_adminUsername": "Not stored here (the repo is public): provision.sh takes the local admin account name from JUMPBOX_ADMIN_USERNAME."
   },
   "locks": {
     "enabled": true

@@ -37,7 +37,8 @@ param vmSubnetId = ids.subnetIds.privateEndpoint
 param vnetResourceGroupName = ids.vnetResourceGroup
 param vnetName = ids.vnetName
 param bastionSubnetId = ids.subnetIds.bastion
-param adminUsername = env.jumpbox.adminUsername
+// Kept out of the public repo: set by provision.sh from JUMPBOX_ADMIN_USERNAME.
+param adminUsername = readEnvironmentVariable('JUMPBOX_ADMIN_USERNAME', '')
 param serviceBusNamespaceName = ids.serviceBusName
 param serviceBusResourceGroupName = env.resourceGroup
 param deployBastion = true
