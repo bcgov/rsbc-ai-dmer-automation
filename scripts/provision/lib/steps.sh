@@ -555,20 +555,22 @@ verify_di_processor() {
 # --------------------------------------------------------------------------
 # Function Apps (deployed with triggers off unless TRIGGERS_ENABLED=true)
 # --------------------------------------------------------------------------
+# The Function App templates name their inner deployments after this one with
+# up to 43 more characters, and Azure allows 64: keep these names <= 21.
 deploy_function_app() {
-    local template="$1" app="$2"
+    local template="$1" app="$2" name="$3"
     [[ -n "${TRIGGERS_ENABLED:-}" ]] && export TRIGGERS_ENABLED && info "TRIGGERS_ENABLED=$TRIGGERS_ENABLED for $app"
-    deploy "group:$RG" "prov-$template" "$PARAMS_DIR/$template.bicepparam"
+    deploy "group:$RG" "$name" "$PARAMS_DIR/$template.bicepparam"
 }
 verify_function_app() {
     local state
     state="$(az functionapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$1" --query 'state || properties.state' -o tsv 2>/dev/null | tr -d '\r')"
     [[ "$state" == Running ]] || { err "Function App $1 state '$state'"; return 1; }
 }
-step_func_intake() { deploy_function_app intake-processor "$FUNC_INTAKE"; }
-step_func_workflow() { deploy_function_app workflow-orchestrator "$FUNC_WORKFLOW"; }
-step_func_driver() { deploy_function_app driver-orchestrator "$FUNC_DRIVER"; }
-step_func_reliability() { deploy_function_app reliability "$FUNC_RELIABILITY"; }
+step_func_intake() { deploy_function_app intake-processor "$FUNC_INTAKE" prov-func-intake; }
+step_func_workflow() { deploy_function_app workflow-orchestrator "$FUNC_WORKFLOW" prov-func-workflow; }
+step_func_driver() { deploy_function_app driver-orchestrator "$FUNC_DRIVER" prov-func-driver; }
+step_func_reliability() { deploy_function_app reliability "$FUNC_RELIABILITY" prov-func-reliability; }
 verify_func_intake() { verify_function_app "$FUNC_INTAKE"; }
 verify_func_workflow() { verify_function_app "$FUNC_WORKFLOW"; }
 verify_func_driver() { verify_function_app "$FUNC_DRIVER"; }
