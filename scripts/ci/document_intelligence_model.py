@@ -306,11 +306,25 @@ def copy_model(
 EXIT_MODEL_MISSING = 3
 
 
+def _operator_client(endpoint: str) -> DocumentIntelligenceAdministrationClient:
+    """A client for the commands a person runs from a jump box (status,
+    authorize-copy, copy-authorized): as the signed-in person (``az login``),
+    never the VM's own managed identity -- which DefaultAzureCredential would
+    otherwise try first, and which has no access -- and with short timeouts
+    and few retries, so an unreachable account fails in about a minute
+    instead of hanging."""
+    return DocumentIntelligenceAdministrationClient(
+        endpoint,
+        DefaultAzureCredential(exclude_managed_identity_credential=True),
+        connection_timeout=15,
+        read_timeout=60,
+        retry_total=2,
+    )
+
+
 def model_status(endpoint: str, model_id: str) -> int:
     """Print whether model_id exists on endpoint; 0 if it does, 3 if not."""
-    client = DocumentIntelligenceAdministrationClient(
-        endpoint, DefaultAzureCredential()
-    )
+    client = _operator_client(endpoint)
     existing = get_existing_model(client, model_id)
     if existing is None:
         print(f"Model '{model_id}' not found on {endpoint}.")
@@ -331,9 +345,7 @@ def authorize_copy(
     (target) account. It is a credential for that one operation, so it is
     written with owner-only permissions and never printed.
     """
-    client = DocumentIntelligenceAdministrationClient(
-        target_endpoint, DefaultAzureCredential()
-    )
+    client = _operator_client(target_endpoint)
     existing = get_existing_model(client, model_id)
     if existing is not None:
         if not force:
@@ -370,9 +382,7 @@ def copy_authorized(endpoint: str, model_id: str, authorization_file: str) -> in
             f"not '{model_id}'. Ask for a new one with the right --model-id."
         )
         return 2
-    client = DocumentIntelligenceAdministrationClient(
-        endpoint, DefaultAzureCredential()
-    )
+    client = _operator_client(endpoint)
     if get_existing_model(client, model_id) is None:
         print(f"Model '{model_id}' does not exist on the source {endpoint}.")
         return EXIT_MODEL_MISSING

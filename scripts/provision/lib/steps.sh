@@ -695,7 +695,7 @@ DI_TOOL=scripts/ci/document_intelligence_model.py
 di_source_env() { [[ "$ENV" == test ]] && echo dev || echo test; }
 di_source_endpoint() { echo "https://di-rsbc-dmer-shared-$(di_source_env)-$INSTANCE.cognitiveservices.azure.com/"; }
 
-di_status() { "$PY" "$REPO_ROOT/$DI_TOOL" status --endpoint "$DOC_INTEL_ENDPOINT" --model-id "$DI_MODEL_ID"; }
+di_status() { timeout 180 "$PY" "$REPO_ROOT/$DI_TOOL" status --endpoint "$DOC_INTEL_ENDPOINT" --model-id "$DI_MODEL_ID"; }
 
 step_di_model() {
     "$PY" -c 'import azure.ai.documentintelligence, azure.identity, azure.storage.blob' 2>/dev/null \
