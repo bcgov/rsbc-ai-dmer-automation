@@ -544,13 +544,15 @@ async def publish_due(
                     else None
                 )
                 queue = [
-                    await _with_payload(
-                        engine,
-                        r,
-                        {"driver_linked": True, "driver_open_case": open_case},
+                    (
+                        await _with_payload(
+                            engine,
+                            r,
+                            {"driver_linked": True, "driver_open_case": open_case},
+                        )
+                        if r.operation == OutboxOperation.CREATE_CASE.value
+                        else r
                     )
-                    if r.operation == OutboxOperation.CREATE_CASE.value
-                    else r
                     for r in queue
                 ]
         completed, manual_review, posted = await _roll_up(engine, document_id, clock())

@@ -80,7 +80,7 @@ def test_duplicate_and_proposed_driver_add_their_operations_in_order():
 
 
 def test_map_driver_carries_what_mercurys_add_driver_needs():
-    (map_driver, *_) = _rows(
+    map_driver, *_ = _rows(
         proposed_driver=True,
         proposed_mercury_driver_id="M-8",
         proposed_driver_details=ProposedDriver(
