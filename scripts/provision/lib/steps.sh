@@ -562,7 +562,7 @@ deploy_function_app() {
 }
 verify_function_app() {
     local state
-    state="$(az functionapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$1" --query state -o tsv 2>/dev/null | tr -d '\r')"
+    state="$(az functionapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$1" --query 'state || properties.state' -o tsv 2>/dev/null | tr -d '\r')"
     [[ "$state" == Running ]] || { err "Function App $1 state '$state'"; return 1; }
 }
 step_func_intake() { deploy_function_app intake-processor "$FUNC_INTAKE"; }
