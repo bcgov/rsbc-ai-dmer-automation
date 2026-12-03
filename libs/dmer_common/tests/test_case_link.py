@@ -1,7 +1,11 @@
 """Mercury add_case helpers: placeholder cases and open-case detection."""
 
 import pytest
-from dmer_common.mercury_client.case_link import is_placeholder_case, open_case_id
+from dmer_common.mercury_client.case_link import (
+    is_empty_case,
+    is_placeholder_case,
+    open_case_id,
+)
 
 
 @pytest.mark.parametrize(
@@ -38,3 +42,24 @@ def test_the_lookups_active_case_is_read():
     closed = {**active, "caseStatus": "Closed"}
     assert open_case_id({"driver_id": "D1", "activeCase": closed}) is None
     assert open_case_id({"driver_id": "D1", "activeCase": None}) is None
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        (None, True),
+        ({}, True),
+        ({"caseId": "", "caseType": "", "caseTitle": "", "dmerStatus": ""}, True),
+        ({"caseId": "  ", "caseTitle": ""}, True),
+        ({"caseId": "C1", "caseTitle": ""}, False),
+        ({"caseId": "", "caseTitle": "01234567- SMITH- DMER- 2"}, False),
+        ({"case_id": "C2"}, False),
+    ],
+)
+def test_empty_case_has_no_id_and_no_title(case, expected):
+    assert is_empty_case(case) is expected
+
+
+def test_open_case_id_ignores_an_empty_active_case():
+    empty = {"caseId": "", "caseType": "", "caseTitle": "", "dmerStatus": ""}
+    assert open_case_id({"driver_id": "D1", "activeCase": empty}) is None

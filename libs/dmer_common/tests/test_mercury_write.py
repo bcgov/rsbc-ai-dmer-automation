@@ -428,6 +428,9 @@ REAL_CASE = {
     "dmerStatus": "Active",
 }
 PLACEHOLDER_CASE = {**REAL_CASE, "caseId": "C0", "caseTitle": "00000000- DFC- DMER- 3"}
+# What Mercury's add_driver actually answers when the driver has no open case
+# (TEST, 2026-12-03): the object is there, every field empty.
+NO_OPEN_CASE = {"caseId": "", "caseType": "", "caseTitle": "", "dmerStatus": ""}
 
 
 def test_after_add_driver_a_real_active_case_means_no_new_case():
@@ -447,8 +450,8 @@ def test_after_add_driver_a_real_active_case_means_no_new_case():
 
 @pytest.mark.parametrize(
     "open_case",
-    [None, {}, PLACEHOLDER_CASE],
-    ids=["no-active-case", "empty", "placeholder-case"],
+    [None, {}, NO_OPEN_CASE, PLACEHOLDER_CASE],
+    ids=["no-active-case", "empty", "all-fields-empty", "placeholder-case"],
 )
 def test_after_add_driver_no_case_or_a_placeholder_case_means_a_new_case(open_case):
     # add_driver for a real licence isn't expected to return the placeholder's
@@ -586,3 +589,16 @@ def test_write_settings_default_from_config(monkeypatch):
     assert MercuryClient().write_settings == MercuryWriteSettings(
         base_url="https://m.test/api", api_key="k"
     )
+
+
+def test_an_empty_active_case_in_the_lookup_is_not_an_open_case():
+    # GIVEN drivers/lookup answers with an activeCase whose fields are empty
+    lookup = {"driver_id": "D7", "activeCase": dict(NO_OPEN_CASE)}
+    http = FakeHttp((200, lookup), (200, CREATED))
+
+    # WHEN the DMER's case is ensured
+    result = _client(http).send_outbox("CREATE_CASE", CASE_PAYLOAD, "k")
+
+    # THEN a case is created (it is not skipped as "driver has an open case")
+    assert result == {"action": "created", "response": CREATED}
+    assert [url for _, url, _, _ in http.calls][-1] == ADD_CASE_URL
