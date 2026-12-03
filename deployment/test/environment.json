@@ -70,7 +70,7 @@
       "name": "crrsbcdmersharedtools001",
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
-    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.14",
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.15",
     "diProcessorMinReplicas": 0
   },
   "openAi": {
