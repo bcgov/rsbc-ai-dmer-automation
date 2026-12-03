@@ -22,3 +22,10 @@ func buildTags(
   owner: owner
   dataClassification: dataClassification
 }
+
+@description('Provenance tags added to the standard set: how the resource is managed and the git commit it was deployed from.')
+@export()
+func buildProvenanceTags(deployedFrom string) object => {
+  managedBy: 'bicep'
+  deployedFrom: empty(deployedFrom) ? 'unknown' : deployedFrom
+}

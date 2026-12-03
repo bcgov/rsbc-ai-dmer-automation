@@ -42,7 +42,7 @@
 targetScope = 'resourceGroup'
 
 import { resourceName, storageAccountName } from 'modules/shared/naming.bicep'
-import { buildTags } from 'modules/shared/tags.bicep'
+import { buildProvenanceTags, buildTags } from 'modules/shared/tags.bicep'
 
 @description('Target environment: dev | test | prod')
 @allowed([
@@ -77,6 +77,12 @@ param documentIntelligenceSku string = 'S0'
 
 @description('Storage account SKU — Standard_LRS in dev, consider Standard_ZRS or Standard_GRS in test/prod via parameters.json.')
 param storageSkuName string = 'Standard_LRS'
+
+@description('Subnets allowed through the data storage account firewall (VNet rules, with the Microsoft.Storage service endpoint on those subnets). DEV has the PE, intake, CAE and orchestrator subnets there, added by hand; empty (default) sets none.')
+param storageVirtualNetworkSubnetIds array = []
+
+@description('Blob soft-delete retention in days on the data storage account; 0 (default, as DEV) leaves it off.')
+param storageBlobSoftDeleteDays int = 0
 
 @description('Blob containers to create on the storage account.')
 param blobContainerNames array = [
@@ -113,8 +119,29 @@ param privateDnsZoneIdServiceBus string = ''
 param postgresAdministratorLogin string = 'rsbc_dmer_admin'
 
 @secure()
-@description('PostgreSQL administrator login password. Supply via a pipeline secret, never a parameters.json file.')
-param postgresAdministratorLoginPassword string
+@description('PostgreSQL administrator login password. Required when postgresPasswordAuthEnabled (DEV). Supply via a pipeline secret, never a parameters.json file.')
+param postgresAdministratorLoginPassword string = ''
+
+@description('PostgreSQL password authentication. true (DEV) or false: Entra-only (TEST/PROD) -- the apps sign in with managed-identity tokens either way.')
+param postgresPasswordAuthEnabled bool = true
+
+@description('PostgreSQL Microsoft Entra administrator to create: { objectId, principalName, principalType }. Empty (DEV): none created here.')
+param postgresEntraAdmin object = {}
+
+@description('PostgreSQL backup retention in days.')
+param postgresBackupRetentionDays int = 7
+
+@description('PostgreSQL storage autogrow: Enabled or Disabled.')
+param postgresAutoGrow string = 'Disabled'
+
+@description('PostgreSQL geo-redundant backup: Enabled or Disabled (set at creation only).')
+param postgresGeoRedundantBackup string = 'Disabled'
+
+@description('PostgreSQL high availability: Disabled, SameZone or ZoneRedundant.')
+param postgresHighAvailabilityMode string = 'Disabled'
+
+@description('PostgreSQL availability zone.')
+param postgresAvailabilityZone string = '2'
 
 @description('PostgreSQL compute SKU name.')
 param postgresSkuName string = 'Standard_B2s'
@@ -139,6 +166,10 @@ param containerAppsEnvironmentId string = ''
 
 @description('Fully-qualified di-processor container image, e.g. myacr.azurecr.io/di-processor:1.0.0. Required when containerAppsEnvironmentId is supplied.')
 param diProcessorImage string = ''
+
+@description('Minimum di-processor replicas. 0 scales to zero when dmer-raw is empty (cold start on the first message); 1 keeps one warm. Defaults to 1 for prod, 0 otherwise.')
+@minValue(0)
+param diProcessorMinReplicas int = environment == 'prod' ? 1 : 0
 
 @description('Optional container registry login server for image pull via the di-processor Managed Identity (e.g. myacr.azurecr.io). Empty = public image / no registry auth.')
 param containerRegistryServer string = ''
@@ -176,7 +207,13 @@ param ingestRawContainerName string = 'raw-dmer'
 @description('Key Vault secret URI of the external Azure OpenAI API key (the documented Managed Identity exception), e.g. https://kv-rsbc-dmer-dev-001.vault.azure.net/secrets/azure-openai-api-key. Resolved by the Container App via the di-processor identity, which needs Key Vault Secrets User on that vault (granted by the Key Vault workstream). Required when containerAppsEnvironmentId is supplied.')
 param openAiApiKeySecretUri string = ''
 
-var sharedTags = buildTags(environment, 'shared', costCenter, owner, dataClassification)
+@description('Git commit the deployment is made from (tag deployedFrom).')
+param deployedFrom string = ''
+
+var sharedTags = union(
+  buildTags(environment, 'shared', costCenter, owner, dataClassification),
+  buildProvenanceTags(deployedFrom)
+)
 var documentIntelligenceAccountName = resourceName('di', 'shared', environment, instance)
 var storageAccountNameValue = storageAccountName(environment, location, instance)
 var diProcessorIdentityName = resourceName('id', 'di-processor', environment, instance)
@@ -282,6 +319,8 @@ module storage 'modules/storage/storage-account.bicep' = {
     privateDnsZoneResourceIdBlob: privateDnsZoneIdBlob
     privateEndpointName: resourceName('pe-st', 'shared', environment, instance)
     allowSharedKeyAccess: allowSharedKeyAccess
+    virtualNetworkSubnetIds: storageVirtualNetworkSubnetIds
+    blobSoftDeleteDays: storageBlobSoftDeleteDays
   }
 }
 
@@ -404,7 +443,7 @@ module diProcessorContainerApp 'modules/compute/container-app.bicep' = if (deplo
     serviceBusNamespaceFqdn: serviceBusNamespace.outputs.fullyQualifiedNamespace
     // di-processor consumes dmer-raw (migrated from raw-dmer-queue).
     scaleQueueName: 'dmer-raw'
-    minReplicas: environment == 'prod' ? 1 : 0
+    minReplicas: diProcessorMinReplicas
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
     environmentVariables: diProcessorEnvironmentVariables
     openAiApiKeySecretUri: openAiApiKeySecretUri
@@ -524,11 +563,18 @@ module postgresServer 'modules/database/postgresql-flexible-server.bicep' = {
     name: postgresServerName
     location: location
     tags: sharedTags
+    passwordAuthEnabled: postgresPasswordAuthEnabled
     administratorLogin: postgresAdministratorLogin
     administratorLoginPassword: postgresAdministratorLoginPassword
+    entraAdmin: postgresEntraAdmin
     skuName: postgresSkuName
     skuTier: postgresSkuTier
     storageSizeGB: postgresStorageSizeGB
+    backupRetentionDays: postgresBackupRetentionDays
+    autoGrow: postgresAutoGrow
+    geoRedundantBackup: postgresGeoRedundantBackup
+    highAvailabilityMode: postgresHighAvailabilityMode
+    availabilityZone: postgresAvailabilityZone
   }
 }
 

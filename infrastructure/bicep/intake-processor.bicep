@@ -49,7 +49,7 @@
 
 targetScope = 'resourceGroup'
 
-import { buildTags } from 'modules/shared/tags.bicep'
+import { buildProvenanceTags, buildTags } from 'modules/shared/tags.bicep'
 
 @description('Target environment: dev | test | prod')
 @allowed([
@@ -89,6 +89,12 @@ param privateEndpointSubnetId string
 ])
 param publicNetworkAccess string = 'Disabled'
 
+@description('Basic-auth (FTP/SCM) publishing credentials: true (DEV, unchanged) or false (TEST/PROD).')
+param basicPublishingCredentialsEnabled bool = true
+
+@description('Git commit the deployment is made from (tag deployedFrom).')
+param deployedFrom string = ''
+
 @description('Name of the existing storage account backing AzureWebJobsStorage and the deployment package container. Referenced, not created — this account is shared with other things, not necessarily in the same resource group this template deploys into (see storageAccountResourceGroupName).')
 @minLength(1)
 param storageAccountName string
@@ -113,6 +119,9 @@ param dmerRawContainer string = 'raw-dmer'
 
 @description('NCRONTAB schedule for the Page Poller\'s Mercury backlog poll.')
 param dmerPollSchedule string = '0 */5 * * * *'
+
+@description('Whether the Page Poller (dmer_poll) runs, through the AzureWebJobs.dmer_poll.Disabled app setting. true (default) is what a deploy without this setting did -- the poll ran; TEST/PROD deploy with false and turn it on after code and smoke tests.')
+param dmerPollEnabled bool = true
 
 @description('Service Bus queue the Page Poller/Webhook Listener publish to and the Ingest Function consumes (see docs/development/message-contracts.md).')
 param dmerIngestQueueName string = 'dmer-ingest'
@@ -170,7 +179,10 @@ param owner string = 'RSBC-DMER'
 @description('Data classification tag value — DMER content is personal/medical information (FOIPPA).')
 param dataClassification string = 'protected-b'
 
-var serviceTags = buildTags(environment, 'intake-processor', costCenter, owner, dataClassification)
+var serviceTags = union(
+  buildTags(environment, 'intake-processor', costCenter, owner, dataClassification),
+  buildProvenanceTags(deployedFrom)
+)
 // Bare namespace name, derived from the FQDN parameter rather than a
 // second redundant parameter -- FQDNs are always "<namespace>.servicebus.windows.net".
 var serviceBusNamespaceName = split(serviceBusNamespaceFqdn, '.')[0]
@@ -202,6 +214,7 @@ var appSettings = {
   APPLICATIONINSIGHTS_CONNECTION_STRING: appInsights.outputs.connectionString
   DMER_RAW_CONTAINER: dmerRawContainer
   DMER_POLL_SCHEDULE: dmerPollSchedule
+  'AzureWebJobs.dmer_poll.Disabled': dmerPollEnabled ? 'false' : 'true'
   DMER_INGEST_QUEUE: dmerIngestQueueName
   DMER_RAW_QUEUE: dmerRawQueueName
   POSTGRES_HOST: postgresHost
@@ -240,6 +253,7 @@ module functionApp 'modules/compute/function-app.bicep' = {
     hostingPlanName: hostingPlanName
     virtualNetworkSubnetId: virtualNetworkSubnetId
     publicNetworkAccess: publicNetworkAccess
+    basicPublishingCredentialsEnabled: basicPublishingCredentialsEnabled
     storageAccountName: storageAccountName
     storageAccountResourceGroupName: storageAccountResourceGroupName
     deploymentPackageContainerName: deploymentPackageContainerName

@@ -55,3 +55,6 @@ services/*/dmer_common-*.whl
 services/diocr-poc/
 
 .kiro
+
+# Local provisioning state, logs and model-copy authorizations (scripts/provision)
+.provision/
