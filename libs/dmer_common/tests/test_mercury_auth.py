@@ -91,18 +91,27 @@ def test_a_response_without_a_token_raises(body):
         _auth(TokenServer((200, body))).token()
 
 
+@pytest.fixture
+def auth_logs(caplog, monkeypatch):
+    """caplog for the auth logger. dmer_common loggers don't propagate
+    (telemetry.logging.get_logger), and pytest 8 captures only on the root
+    logger, so without this caplog would see nothing there."""
+    monkeypatch.setattr(auth_module._log, "propagate", True)
+    return caplog
+
+
 @pytest.mark.parametrize("body", [b'"Invalid secret."', b"Invalid secret."])
-def test_a_rejected_secret_answered_with_200_raises(body, caplog):
+def test_a_rejected_secret_answered_with_200_raises(body, auth_logs):
     # Mercury DEV answers a wrong secret with HTTP 200 and this message; it
     # must not be used as a bearer token (every API would then answer 401).
     with (
-        caplog.at_level(logging.ERROR, logger=auth_module._log.name),
+        auth_logs.at_level(logging.ERROR, logger=auth_module._log.name),
         pytest.raises(MercuryAuthError, match="not a token") as raised,
     ):
         _auth(TokenServer((200, body))).token()
     assert raised.value.status is None
-    assert "mercury token request rejected" in caplog.text
-    assert "Invalid secret" not in caplog.text  # the body is never logged
+    assert "mercury token request rejected" in auth_logs.text
+    assert "Invalid secret" not in auth_logs.text  # the body is never logged
 
 
 def test_a_failed_token_request_raises_with_the_status():
@@ -111,12 +120,15 @@ def test_a_failed_token_request_raises_with_the_status():
     assert raised.value.status == 401
 
 
-def test_neither_the_secret_nor_the_token_is_logged(caplog):
-    with caplog.at_level(logging.DEBUG, logger=auth_module._log.name):
+def test_neither_the_secret_nor_the_token_is_logged(auth_logs):
+    with auth_logs.at_level(logging.DEBUG, logger=auth_module._log.name):
         _auth(TokenServer()).token()
         with pytest.raises(MercuryAuthError):
             _auth(TokenServer((500, b"boom"))).token()
-    logged = caplog.text + " ".join(str(r.__dict__) for r in caplog.records)
+    logged = auth_logs.text + " ".join(str(r.__dict__) for r in auth_logs.records)
+    assert (
+        auth_logs.records
+    )  # something was captured, so the checks below mean something
     assert SECRET not in logged
     assert "s3cr3t" not in logged
     assert "token-1" not in logged
