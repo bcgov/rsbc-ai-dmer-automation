@@ -92,12 +92,18 @@ def test_a_response_without_a_token_raises(body):
 
 
 @pytest.fixture
-def auth_logs(caplog, monkeypatch):
+def auth_logs(caplog):
     """caplog for the auth logger. dmer_common loggers don't propagate
-    (telemetry.logging.get_logger), and pytest 8 captures only on the root
-    logger, so without this caplog would see nothing there."""
-    monkeypatch.setattr(auth_module._log, "propagate", True)
-    return caplog
+    (telemetry.logging.get_logger) -- nor does their parent
+    dmer_common.mercury_client -- and pytest 8 captures only on the root
+    logger, so caplog would see nothing. Its handler goes on the auth logger
+    itself for the test (pytest 9 may add the same handler there too; adding
+    it twice is a no-op)."""
+    auth_module._log.addHandler(caplog.handler)
+    try:
+        yield caplog
+    finally:
+        auth_module._log.removeHandler(caplog.handler)
 
 
 @pytest.mark.parametrize("body", [b'"Invalid secret."', b"Invalid secret."])
