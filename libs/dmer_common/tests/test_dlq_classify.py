@@ -118,3 +118,23 @@ def test_not_a_dmer_form_has_a_fallback_note_for_mercury():
 
     note = FALLBACK_REASONS[PERMANENT_NOT_A_DMER_FORM]
     assert "does not appear to be a DMER form" in note
+
+
+def test_no_doctor_signature_is_permanent_with_its_own_note_for_mercury():
+    from dmer_common.dlq import (
+        FALLBACK_REASONS,
+        PERMANENT_NO_DOCTOR_SIGNATURE,
+        FailureCategory,
+    )
+
+    # GIVEN di-processor's NO_DOCTOR_SIGNATURE dead-letter reason
+    result = classify("NO_DOCTOR_SIGNATURE", "doctor_signature=unsigned", None)
+
+    # THEN it is a permanent business failure (Error outcome, no redrive)
+    assert result.category is FailureCategory.PERMANENT_BUSINESS
+    assert result.reason_code == PERMANENT_NO_DOCTOR_SIGNATURE
+    assert not result.retriable
+    # AND Intake is told why
+    assert FALLBACK_REASONS[PERMANENT_NO_DOCTOR_SIGNATURE] == (
+        "No doctor signature was found on the DMER."
+    )

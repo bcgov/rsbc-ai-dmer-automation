@@ -83,7 +83,11 @@ duplicate comparison even when its outcome is superseded (see
 > vertical band (header: top 20%; examiner/signature block: bottom 40%). The bottom band is also
 > present if the model *located* one of its fields (`doctor_signature`, `medical_examination_date`,
 > `physician_or_np_fax_present`) — located means a value or bounding region; an absent field still
-> carries a high confidence, so confidence is ignored. The fax-machine banner is not an anchor. No
+> carries a high confidence, so confidence is ignored. **In addition**, the header needs the
+> printed text the model reads into `reason_for_examination_and_class_present` to **equal**
+> `REASON FOR EXAMINATION AND CLASS` exactly (case and spacing included). The bottom band does not
+> need a text. Whether `physician_or_np_fax_present` **contains** `PHYSICIAN OR NP:` is recorded too;
+> both results (`header_field_matched` / `signature_field_matched`) feed the not-a-DMER check below. The fax-machine banner is not an anchor. No
 > page layout → all three flags `null` (undeterminable). Flags are written to `dmer_extraction` and
 > to `combined.json` (`cutoff` section, with the matched evidence).
 
@@ -95,29 +99,71 @@ it were one: most fields came back empty, normalization found no conditions, and
 (typically "visual acuity and visual field info not provided") sent it to Intake as IN.
 
 Right after Stage A (and after `top_level.json` is written, which keeps the evidence), extraction
-stops a document whose page 1 shows **neither** the form header **nor** the examiner / signature
-block (`has_header = false` **and** `has_signature = false`; `cutoff.not_a_dmer_form`):
+decides whether page 1 is an MV2011C (`cutoff.not_a_dmer_reason`). It is a DMER only when **both**:
 
-- the run fails with `NOT_A_DMER_FORM` (detail `has_header=false; has_signature=false`) **before
-  OCR and the LLM**: no `ocr.json`, `handwritten.json`, `combined.json` or `dmer_extraction` row;
+1. **the custom model's document confidence is at least 0.95**
+   (`analyzeResult.documents[0].confidence`, the model's confidence that page 1 is the form it was
+   trained on; missing counts as below; `NOT_A_DMER_MIN_CONFIDENCE` overrides 0.95); **and**
+2. **at least one of the form's printed texts** was read into its field, compared exactly:
+   `reason_for_examination_and_class_present` **equals** `REASON FOR EXAMINATION AND CLASS`,
+   **or** `physician_or_np_fax_present` **contains** `PHYSICIAN OR NP:`.
+
+Otherwise it is not a DMER. These rules replaced "neither the header nor the examiner block found"
+after TEST showed other RoadSafetyBC forms (e.g. an MV 2402) passing it: their "RoadSafetyBC"
+header and generic bottom labels ("Examination Date", "TELEPHONE NO.") made them look like DMERs
+cut off at the top, so they were linked to drivers, given cases and sent as Processed.
+Measured on DEV and TEST (2026-12-02): real MV2011C pages, cut-off copies included, scored
+**0.988-0.999** and had 61+ fields located; other documents scored **0.001-0.228** with 0-20
+fields located. 0.95 sits in that gap.
+
+When it stops:
+
+- the run fails with `NOT_A_DMER_FORM` **before OCR and the LLM**, with a safe detail naming the
+  rule: `document_confidence=0.067 < 0.95`, `document_confidence missing (need >= 0.95)` or
+  `form text not found (reason_for_examination_and_class_present, physician_or_np_fax_present)`.
+  No `ocr.json`, `handwritten.json`, `combined.json` or
+  `dmer_extraction` row;
 - the document goes to `MANUAL_REVIEW` and the message is dead-lettered;
 - the [DLQ Drain](10-dlq-drain.md) classifies it `PERMANENT_BUSINESS` /
   `PERMANENT_NOT_A_DMER_FORM` (no redrive) and queues the Error outcome for Mercury (Team - Intake):
   "Unable to AI process due to error. The document does not appear to be a DMER form, or is too
-  incomplete to identify (neither the form header nor the examiner section was found)."
+  incomplete to identify." No driver link and no case are made for it.
 
-A cut-off copy that kept **one** band is still a DMER: it carries on, and the
-[Decision Gateway](07-decision-gateway.md) handles it as cut off. Unknown flags (no page layout)
-are not judged here; such a PDF fails as `PDF_UNREADABLE` instead. A copy with **both** bands cut
-off is caught by this check, which is why the note says "or is too incomplete to identify".
+A cut-off copy that kept one of the two texts (top or bottom), with the model confident it is its
+form, is still a DMER: it carries on, and the [Decision Gateway](07-decision-gateway.md) handles it
+as cut off. A copy that lost both is caught, which is why the note says "or is too incomplete to
+identify".
 
-The check is on by default; `NOT_A_DMER_CHECK_ENABLED=false` on the container app turns it off
-without a code change. To tune it, the Stage A log line also records the model's
-`document_confidence` and `located_field_count` (fields the model actually found; the raw
-`field_count` is every trained field, found or not). Neither is used by the check yet.
+The check is on by default; `NOT_A_DMER_CHECK_ENABLED=false` on the container app turns both rules
+off without a code change. `top_level.json` keeps the evidence for every document:
+`document_confidence`, `located_field_count` and the `cutoff` section (flags and the labels and
+fields found); the Stage A log line records the same numbers and flags.
 
 **Known limit:** only page 1 is checked, as only page 1 is extracted. A DMER sent behind a fax
 cover sheet is reported as not a DMER rather than extracted from page 2.
+
+### No doctor signature (`NO_DOCTOR_SIGNATURE`)
+
+A DMER must be signed by the examining physician or NP. Right after the not-a-DMER check (so a
+document that isn't a DMER is reported as that, not as unsigned), extraction reads the custom
+model's signature-type field `doctor_signature`: Document Intelligence returns `valueSignature`
+`signed` or `unsigned` when it finds the signature box, and nothing when the box isn't on page 1.
+Anything but `signed` stops the document the same way as `NOT_A_DMER_FORM`:
+
+- the run fails with `NO_DOCTOR_SIGNATURE` before OCR and the LLM, detail
+  `doctor_signature=unsigned` or `doctor_signature=not found`;
+- the [DLQ Drain](10-dlq-drain.md) classifies it `PERMANENT_BUSINESS` /
+  `PERMANENT_NO_DOCTOR_SIGNATURE` and queues the Error outcome for Mercury (Team - Intake):
+  "Unable to AI process due to error. No doctor signature was found on the DMER."
+
+`top_level.json` records `doctor_signature` (`signed` / `unsigned` / `not found`), and the signature
+field's own value is kept as `signed` / `unsigned`. `DOCTOR_SIGNATURE_CHECK_ENABLED=false` turns
+the check off.
+
+**Effect on cut-off copies:** a copy cut off at the bottom has lost its signature box, so it now
+goes to Intake as unsigned instead of reaching the [Decision Gateway](07-decision-gateway.md),
+where it could have been superseded by a clear copy of the same DMER. Copies cut off at the top
+keep their signature and are unaffected.
 
 ### Driver resolution is not performed in Extraction
 
