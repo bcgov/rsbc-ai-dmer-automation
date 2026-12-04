@@ -184,8 +184,9 @@ implements them — don't re-litigate them without a reason:
 - Cut-off precedence: clear scan wins over a newer cut-off one *if content agrees*; disagreement
   routes to manual review (I-4).
 - All-cut-off batches go to manual review with the cut-off reason surfaced (I-5).
-- Differing DMERs: process the newest, mark the older duplicate/rejected — **pending final Intake
-  confirmation** (I-6).
+- Several DMERs for a driver (I-6, replaced by the requirement of 2026-12-04): same content →
+  process the newest by Mercury's `uploadedDate`, mark the older duplicate; different content →
+  mark the older duplicate only when every version is CP, otherwise process each on its own outcome.
 - "Duplicate" maps to Mercury's `Rejected` status (I-7).
 - `Rejected` documents count toward "all documents processed" (I-8).
 - Empty `dps_date` is a reliable "not yet triaged" signal (I-9) — but completeness checks only

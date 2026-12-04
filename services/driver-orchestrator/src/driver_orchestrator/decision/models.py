@@ -21,10 +21,12 @@ class Path(StrEnum):
     ALL_CUT_OFF = "all_cut_off"
     CUT_OFF_SUPERSEDED = "cut_off_superseded"  # a clear copy exists
     CUT_OFF_DIFFERS = "cut_off_differs"  # a cut-off copy doesn't match the clear one
-    DUPLICATE_RETAINED = "duplicate_retained"
-    DUPLICATE_REJECTED = "duplicate_rejected"  # clean pass: older copy rejected
-    DUPLICATE_FORWARDED = "duplicate_forwarded"  # not a clean pass: all forwarded
-    DIFFERING_CONTENT = "differing_content"
+    DUPLICATE_RETAINED = "duplicate_retained"  # the newest copy: processed
+    DUPLICATE_REJECTED = "duplicate_rejected"  # an older copy, same comparison_hash
+    # An older clean pass whose content differs from the newest clean pass:
+    # rejected as its duplicate (every version of the batch is CP).
+    CLEAN_PASS_SUPERSEDED = "clean_pass_superseded"
+    DIFFERING_CONTENT = "differing_content"  # versions differ: each on its own outcome
     SINGLE_DOCUMENT = "single_document"
     NO_RULE_OUTCOME = "no_rule_outcome"
 
@@ -56,6 +58,9 @@ class DocumentFacts:
     # How Driver Lookup found the driver: MERCURY_SUPPLIED (Mercury named
     # them) or LICENCE_LOOKUP (matched from the licence read off the page).
     driver_resolved_by: str | None = None
+    # Mercury's uploadedDate, from the gateway's own drivers/lookup at decision
+    # time: what "oldest" and "newest" mean (None: Mercury didn't give it).
+    uploaded_date: datetime | None = None
 
 
 @dataclass(frozen=True)

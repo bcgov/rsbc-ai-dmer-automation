@@ -52,35 +52,49 @@ clear document's; if they agree, use the clear document; if they disagree (or di
 established because the cut-off document doesn't have enough surviving content to compare), route
 to manual review.
 
-## Step 3 — Duplicate detection
+## Oldest and newest: Mercury's `uploadedDate`
 
-Compare the canonical `comparison_hash` values from `dmer_extraction`. **Identical hash means
-duplicate.** The oldest document by `uploaded_date` (tie-broken by `received_date`, then
-`document_guid`) keeps the rule engine outcome; the others are marked `is_duplicate` with
-`duplicate_of_document_id` pointing at the retained one.
+Steps 3 and 4 pick the **newest** document by Mercury's `uploadedDate`. The gateway reads it from its
+own `POST drivers/lookup` at decision time (step 1's call; each `documents[]` entry carries
+`uploadedDate`, matched to our `document_guid` by `documentRecordId`). It is parsed like
+`receivedDate` (`MERCURY_RECEIVED_DATE_TIMEZONE` when it has no offset) and recorded in each
+decision's `decision_reason.uploaded_date`. Ties are broken by `received_date`, then `document_guid`;
+a document Mercury gives no upload date for counts as the oldest (logged as a count). The order
+documents were processed, created or loaded in is never used, so a retried evaluation gives the same
+answer. Implemented 2026-12-04 (`decision/gateway.py` `_recency`, `batch.uploaded_dates`).
+
+## Step 3 — Same content (duplicates)
+
+Compare the canonical `comparison_hash` values from `dmer_extraction`. **Identical hash means the
+same content**: one version of the DMER. Its **newest** copy is processed on its own rule engine
+outcome; every older copy is marked `is_duplicate` with `duplicate_of_document_id` pointing at the
+processed one (path `duplicate_rejected`) and Mercury receives `aiIsDuplicate: true` — **whatever the
+outcomes** (requirement of 2026-12-04; previously only when every copy was CP). When identical copies
+got different rule outcomes (the rule engine also reads handwriting, which can vary), the newest
+copy's outcome is applied and the comment says so.
 
 **Do not use full JSON equality for duplicate detection.** Two scans of the same physical page will
 differ in whitespace, confidence values, and occasional characters — e.g. on the sample DMER,
 section D contains handwritten scores such as "MMSE 26/30" and "MoCA 19/30", and two OCR passes can
 easily disagree on a digit. This is exactly why `dmer_extraction.comparison_fields` is an explicit,
 canonicalized (trimmed, lowercased, normalized dates/numbers) field set, hashed and compared as a
-hash — not a blob diff. The failure direction is safe: a **false negative** (two identical
-documents judged as differing) routes them to a human, which is the correct way for this check to
-fail. A false positive (two genuinely different documents judged identical) is the failure to avoid
-— keep the comparison field set conservative.
+hash — not a blob diff. A **false negative** (two identical documents judged as differing) means
+each is processed on its own outcome (step 4) — never merged. A false positive (two genuinely
+different documents judged identical) is the failure to avoid — keep the comparison field set
+conservative. A document without a hash is never the same content as another.
 
-## Step 4 — Differing content
+## Step 4 — Different content
 
-If two non-duplicate, non-cut-off DMERs exist for the driver and their `comparison_fields` differ,
-the outcome is `IN` for the batch. Store the field-level diff in `decision_reason` so Intake can see
-*what* differed rather than being told only that something did.
+When the batch holds more than one version (the newest copy of each `comparison_hash`, after step 3):
 
-Per question I-6 (answered, pending final Intake confirmation): **process the newest DMER; mark the
-older one as duplicate/rejected.** This is the working rule for how many decision rows/outbox
-operations get produced when two DMERs differ — one `IN` (or the rule-engine-derived outcome) for
-the newest, the older one's outcome flagged as a duplicate (`aiIsDuplicate` in Mercury). Confirm with Intake before build-freeze (see
-[Open Questions](#open-questions--decisions-required) — the architecture document itself flags this
-answer as needing final confirmation).
+| Versions' rule outcomes | Result |
+|---|---|
+| **All CP** | The newest version stays `CP` (`duplicate_retained`); every older version is rejected as its duplicate (`clean_pass_superseded`, with the fields that differ kept in its `decision_reason`). |
+| **Anything else** (different outcomes, or the same non-CP outcome) | Each version is processed on **its own** rule outcome (`differing_content`); nothing is rejected. The comment lists the fields that differ and notes that each was processed on its own outcome. |
+
+This replaces the earlier "every copy `IN`" rule and the pending I-6 working answer ("newest wins"
+for any differing DMERs) with the requirement of 2026-12-04. Three or more documents are handled by
+collapsing each hash group to its newest copy first, then applying the table to the versions.
 
 ## Step 5 — Single document
 
@@ -167,16 +181,18 @@ near-clinical content; see §9.2).
 
 ## Open Questions / Decisions Required
 
-- **I-6** — confirmed direction (process newest, mark older duplicate/rejected) but the
-  architecture document itself notes this needs final Intake confirmation before build-freeze.
+- **I-6** — superseded by the requirement of 2026-12-04 (steps 3 and 4): same content → newest
+  processed, older rejected; different content → older rejected only when every version is CP,
+  otherwise each processed on its own outcome. Still to confirm: which outcome identical copies get
+  when the rule engine disagreed between them (implemented: the newest copy's).
+- **Across batches** — steps 3 and 4 compare the documents decided **together** (one batch). A DMER
+  that arrives after the driver's previous batch was decided gets its own batch and is not compared
+  with the earlier one, whose outcome has already been sent.
 - **I-4** cut-off-vs-clear content disagreement handling — **implemented 2026-11-23**
   (`decision/gateway.py`, `_cut_off_differences`): the cut-off copy is compared with the clear copy
   on what is readable on it — `medical_examination_date`, `medical_issued_date`, `physician.*`
   when read, and every ticked checkbox (unticked boxes and empty fields may be in the missing part,
   so they aren't compared). Any difference, or nothing readable to compare → every copy `IN`
-  (path `cut_off_differs`, fields listed); a match → the clear copy decides as before. Confirm
-  the field set with Intake.
-- Whether Step 4's "two non-duplicate, non-cut-off DMERs differ" logic generalizes correctly to
-  **three or more** qualifying documents (which pair(s) get compared, and what happens if some
-  pairs agree and others don't) is not addressed in the architecture document — clarify before
-  Phase 4 build if drivers with 3+ DMERs are expected to be common.
+  (path `cut_off_differs`, fields listed); a match → the cut-off copy is rejected as a duplicate
+  of the clear version it matches (any outcome, since 2026-12-04). With several clear versions, a
+  cut-off copy must match one of them. Confirm the field set with Intake.

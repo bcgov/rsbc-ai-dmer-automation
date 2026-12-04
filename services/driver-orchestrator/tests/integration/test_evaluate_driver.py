@@ -399,7 +399,7 @@ def test_waiting_then_decided_on_the_next_signal():
     asyncio.run(run())
 
 
-def test_differing_documents_all_go_to_intake():
+def test_differing_documents_with_different_outcomes_are_each_processed():
     async def run():
         async with database(documents=(("CP", "h1"), ("PU", "h2"))) as (
             engine,
@@ -409,12 +409,90 @@ def test_differing_documents_all_go_to_intake():
         ):
             await _evaluate(engine, driver_key, _mercury(waiting=2))
             async with engine.connect() as conn:
-                outcomes = (
-                    (await conn.execute(text("SELECT outcome_code FROM dmer_decision")))
-                    .scalars()
-                    .all()
+                rows = (
+                    await conn.execute(
+                        text("SELECT outcome_code, is_duplicate FROM dmer_decision")
+                    )
+                ).all()
+            assert sorted((r.outcome_code, r.is_duplicate) for r in rows) == [
+                ("CP", False),
+                ("PU", False),
+            ]
+
+    asyncio.run(run())
+
+
+def test_mercury_upload_dates_decide_which_copy_is_processed():
+    # Two copies of one DMER (same hash), not a clean pass. The first was
+    # received earlier, but Mercury says it was uploaded later: it is the one
+    # processed, and the other is rejected as its duplicate.
+    async def run():
+        async with database(documents=(("PU", "h1"), ("PU", "h1"))) as (
+            engine,
+            driver_key,
+            _,
+            docs,
+        ):
+            first, second = docs
+            async with engine.connect() as conn:
+                guids = {
+                    d: str(
+                        await _scalar(
+                            conn,
+                            "SELECT document_guid FROM dmer_document WHERE id = :d",
+                            d=d,
+                        )
+                    )
+                    for d in docs
+                }
+            uploaded = {
+                first: "2026-11-02T10:00:00+00:00",
+                second: "2026-11-01T10:00:00+00:00",
+            }
+
+            def lookup(_licence):
+                return [
+                    {
+                        "active_documents": [
+                            {
+                                "document_type": "DMER",
+                                "document_status": "Uploaded",
+                                "document_guid": guids[d].upper(),
+                                "uploaded_date": uploaded[d],
+                            }
+                            for d in docs
+                        ]
+                    }
+                ]
+
+            result = await _evaluate(engine, driver_key, lookup)
+            assert result.result is Result.DECIDED
+            async with engine.connect() as conn:
+                rows = {
+                    str(r.document_id): r
+                    for r in (
+                        await conn.execute(
+                            text(
+                                "SELECT document_id, outcome_code, is_duplicate, "
+                                "duplicate_of_document_id, decision_reason "
+                                "FROM dmer_decision"
+                            )
+                        )
+                    ).all()
+                }
+                rejected_payload = await _scalar(
+                    conn,
+                    "SELECT payload FROM mercury_outbox WHERE document_id = :d "
+                    "AND operation = 'UPDATE_OUTCOME'",
+                    d=second,
                 )
-            assert sorted(outcomes) == ["IN", "IN"]
+            assert (rows[first].outcome_code, rows[first].is_duplicate) == ("PU", False)
+            assert rows[first].decision_reason["uploaded_date"] == uploaded[first]
+            assert rows[second].is_duplicate is True
+            assert str(rows[second].duplicate_of_document_id) == first
+            # Mercury is told the rejected copy is a duplicate of the processed one
+            assert rejected_payload["is_duplicate"] is True
+            assert rejected_payload["duplicate_of_document_guid"] == guids[first]
 
     asyncio.run(run())
 

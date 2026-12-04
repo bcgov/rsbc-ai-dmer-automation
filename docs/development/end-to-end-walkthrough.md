@@ -670,23 +670,29 @@ answers WAITING (`documents_still_processing` or `waiting_for_documents`) until 
 DMER Mercury holds for the driver is AWAITING in our batch; the last signal finds it READY and the
 batch is decided together. Signals for one driver are serialized by the session.
 
-### S4. Duplicate copies, all clean pass (CP)
+### S4. Duplicate copies (same content)
 
-Same `comparison_hash` in one batch, every copy `CP` → the **newest** (by `received_date`) keeps
-`CP`; older copies `CP` with `is_duplicate = true`, `duplicate_of_document_id = newest`.
-Outbox for a rejected copy: `UPDATE_OUTCOME` with `is_duplicate: true` → W1 sends only
-`aiIsDuplicate: true` + "Duplicate of DMER ‹guid›.".
+Same `comparison_hash` in one batch → the **newest** (by Mercury's `uploadedDate`, from the
+gateway's own `drivers/lookup`; ties by `received_date`, then `document_guid`) is processed on its
+own rule outcome; older copies get `is_duplicate = true`, `duplicate_of_document_id = newest`,
+**whatever the outcomes**. Outbox for a rejected copy: `UPDATE_OUTCOME` with `is_duplicate: true` →
+W1 sends only `aiIsDuplicate: true` + "Duplicate of DMER ‹guid›.".
 
 ### S5. Duplicate copies with different rule outcomes
 
-Same `comparison_hash`, outcomes differ (e.g. `CP` and `PU`) → **every** copy gets the
-highest-priority outcome (`PU`); nothing is rejected; note "Duplicate copies received different
-rule engine outcomes; the highest-priority outcome was applied and no copy was rejected."
+Same `comparison_hash`, outcomes differ (e.g. `CP` and `PU`, since the rule engine also reads
+handwriting) → the **newest** copy's outcome is applied and the older copies are rejected as
+duplicates; note "Identical copies of this DMER received different rule engine outcomes; the newest
+copy's outcome was applied and the older copies were rejected as duplicates."
 
 ### S6. The driver's waiting DMERs differ
 
-More than one `comparison_hash` group among the clear copies → every copy `IN` with
-`differing_fields` listed in the comment; nothing rejected (I-6 "newest wins" is not implemented).
+More than one `comparison_hash` group among the clear copies (each group first reduced to its
+newest copy, S4):
+- **every version `CP`** → the newest stays `CP`; the older versions are rejected as its duplicates
+  (path `clean_pass_superseded`);
+- **otherwise** → each version is processed on its **own** outcome, nothing rejected, with
+  `differing_fields` listed in the comment.
 
 ### S7. A cut-off scan
 
@@ -695,8 +701,7 @@ More than one `comparison_hash` group among the clear copies → every copy `IN`
 with it first** (I-4): the exam and issued dates and the physician's details when read on the
 cut-off copy, and every box ticked on it. Anything differs, or nothing on the cut-off copy can be
 compared → every copy `IN` ("copies differ", fields listed). Otherwise the clear copy decides;
-cut-off copies follow with `superseded_by_cutoff_rule = true` (and are marked duplicates on a
-clean pass).
+cut-off copies are rejected as its duplicates with `superseded_by_cutoff_rule = true`.
 
 ### S8. A re-fax arrives after the first copy was decided (I-10)
 
@@ -868,8 +873,9 @@ The code is right; these stage docs are behind it:
 - **Driver orchestration** is a session-triggered Function with self-scheduled Mercury re-checks,
   not a Durable orchestrator; the lock is `pg_try_advisory_lock('driver-decision:<driver_key>')` (06).
 - **Decision Gateway** (07): it **does** write `dmer_decision`, documents go AWAITING → **POSTING**
-  (never DECIDED); duplicates keep the **newest by `received_date`** and are rejected **only when
-  all CP**; "newest wins" for differing DMERs (I-6) is not implemented (pending Intake);
+  (never DECIDED); duplicates keep the **newest by Mercury's `uploadedDate`** and the older copies
+  are rejected whatever the outcome; differing versions are collapsed only when all CP, otherwise
+  each keeps its own outcome (2026-12-04, replacing I-6);
   the cut-off comparison (I-4) is implemented since 2026-11-23; the attached-report and
   no-rule-outcome rules exist but aren't documented.
 - **Fallback writers:** every path that gives up on a record now queues one

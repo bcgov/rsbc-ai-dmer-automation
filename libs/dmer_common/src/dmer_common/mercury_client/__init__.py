@@ -170,11 +170,13 @@ def _first(item: dict[str, Any], *keys: str) -> Any:
     return None
 
 
-def _lookup_document(doc: dict[str, Any]) -> dict[str, Any]:
+def _lookup_document(doc: dict[str, Any], zone: ZoneInfo) -> dict[str, Any]:
     """One of the driver's documents. Mercury's ``document_id`` is its
     document record id -- the pipeline's ``document_guid``, not our own
     ``document_id``. Mercury gives no ``document_url`` here (the file is
-    fetched by id), and ``dps_date`` only once the document is triaged."""
+    fetched by id), and ``dps_date`` only once the document is triaged.
+    ``uploaded_date`` is read like ``GET dmers``' ``receivedDate``
+    (:func:`_received_date`): ISO-8601 with an offset, or None."""
     return {
         "document_guid": _first(
             doc, "document_id", "documentId", "documentRecordId", "document_guid"
@@ -186,13 +188,15 @@ def _lookup_document(doc: dict[str, Any]) -> dict[str, Any]:
         "document_status": _first(
             doc, "submittalStatus", "documentStatus", "document_status"
         ),
-        "uploaded_date": _first(doc, "uploadedDate", "uploaded_date"),
+        "uploaded_date": _received_date(
+            _first(doc, "uploadedDate", "uploaded_date"), zone, field="uploadedDate"
+        ),
         "dps_date": _first(doc, "dpsDate", "dps_date"),
         "document_url": _first(doc, "documentUrl", "document_url"),
     }
 
 
-def _lookup_driver(driver: dict[str, Any]) -> dict[str, Any]:
+def _lookup_driver(driver: dict[str, Any], zone: ZoneInfo) -> dict[str, Any]:
     """One driver from ``drivers/lookup`` in the pipeline's shape.
 
     Mercury answers with the driver's fields in snake_case, ``documents`` in
@@ -208,7 +212,7 @@ def _lookup_driver(driver: dict[str, Any]) -> dict[str, Any]:
         "last_name": _first(driver, "lastName", "last_name"),
         "licence_number": _first(driver, "licenceNumber", "licence_number"),
         "active_documents": [
-            _lookup_document(d) for d in documents or [] if isinstance(d, dict)
+            _lookup_document(d, zone) for d in documents or [] if isinstance(d, dict)
         ],
         "case": case if isinstance(case, dict) else None,
     }
@@ -222,10 +226,13 @@ def _value(value: Any) -> Any:
     return None if value == "" else value
 
 
-def _received_date(value: Any, zone: ZoneInfo) -> str | None:
-    """``receivedDate`` as ISO-8601 with an offset. Mercury sends
-    "MM/DD/YYYY HH:MM:SS" with no zone (read in *zone*); an ISO-8601 value is
-    also accepted, and keeps its own offset if it has one."""
+def _received_date(
+    value: Any, zone: ZoneInfo, *, field: str = "receivedDate"
+) -> str | None:
+    """A Mercury date (``receivedDate``, ``uploadedDate``) as ISO-8601 with an
+    offset. Mercury sends "MM/DD/YYYY HH:MM:SS" with no zone (read in *zone*);
+    an ISO-8601 value is also accepted, and keeps its own offset if it has one.
+    *field* only names the date in the warning."""
     if not value:
         return None
     text = str(value).strip()
@@ -236,7 +243,9 @@ def _received_date(value: Any, zone: ZoneInfo) -> str | None:
             parsed = datetime.strptime(text, _RECEIVED_DATE_FORMAT).replace(tzinfo=zone)
         except ValueError:
             # The value itself is not logged: it is document data.
-            _log.warning("mercury receivedDate not understood; left unset")
+            _log.warning(
+                "mercury date not understood; left unset", extra={"field": field}
+            )
             return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=zone)
@@ -528,7 +537,8 @@ class MercuryClient:
                     "Mercury driver lookup returned an unexpected shape"
                 )
             _log.info("mercury driver lookup", extra={"driver_count": len(drivers)})
-            return [_lookup_driver(d) for d in drivers]
+            zone = ZoneInfo(self.driver_settings.date_timezone)
+            return [_lookup_driver(d, zone) for d in drivers]
 
         return self._breaker.call(_run)
 

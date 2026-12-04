@@ -17,7 +17,8 @@ Operations per decided document:
   one, and otherwise asks Mercury's ``add_case`` to create one;
 - ``UPDATE_OUTCOME`` -- always: the outcome and the reasoning (I-1, I-5,
   I-12, I-13: the reason is always in the comment). For a copy rejected as a
-  duplicate (I-7, only ever a clean pass) it carries ``is_duplicate`` and
+  duplicate (I-7: an older copy of the same content, an older clean pass
+  when every version is one, or a matching cut-off copy) it carries ``is_duplicate`` and
   ``duplicate_of_document_guid``, and Mercury is told only that it is a
   duplicate.
 
@@ -152,8 +153,8 @@ def decision_comment(outcome_code: str, reason: Mapping[str, Any] | None) -> str
     cut-off, duplicates, differing fields, proposed driver)."""
     reason = reason or {}
     parts = [f"AI outcome: {outcome_code}."]
-    # Forwarded duplicates carry the highest-priority copy's reason, which is
-    # the one actually applied.
+    # Decisions made before 2026-12 carried the highest-priority copy's reason
+    # as "applied_rule" (forwarded duplicates); newer ones use their own.
     rule_reason = str(
         reason.get("applied_rule") or reason.get("rule_reason") or ""
     ).strip()
