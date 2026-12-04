@@ -271,14 +271,14 @@ The DMER is in the path; the body (`aiProcessedStatus` required):
 | Case | aiProcessedStatus | aiDpsPriority | aiQueue | aiDmerStatus | notes |
 |---|---|---|---|---|---|
 | CP | Proccessed | Regular | Team - Intake | Manual Pass | AI comment |
-| IN | Proccessed | Regular | Team - Intake | Adjudicate | AI comment |
+| IN | Proccessed | Regular | Team - Intake | *not sent* | AI comment |
 | PR | Proccessed | Regular | Team - Adjudicators | Adjudicate | AI comment |
 | PU | Proccessed | Urgent/ Immediate | Team - Adjudicators | Adjudicate | AI comment |
 | TCM | Proccessed | Regular | Team - Case Managers | Adjudicate | AI comment |
 | CR | Proccessed | Critical Review | Team - Adjudicators | Adjudicate | AI comment |
 | Duplicate | Proccessed | — | — | — | `aiIsDuplicate: true`, "Duplicate of DMER ‹guid›." |
-| Processing error (any fallback) | **Error** | Regular | Team - Intake | Adjudicate | "Unable to AI process due to error. ‹details›" |
-| Driver link failed | **Error** | Regular | Team - Intake | Adjudicate | "Unable to AI process due to error: the driver could not be linked to the DMER (‹error›). Driver details as read from the DMER form: licence ‹licence›, first name ‹first name›, surname ‹surname›. ‹AI comment›" |
+| Processing error (any fallback) | **Error** | Regular | Team - Intake | *not sent* | "Unable to AI process due to error. ‹details›" |
+| Driver link failed | **Error** | Regular | Team - Intake | *not sent* | "Unable to AI process due to error: the driver could not be linked to the DMER (‹error›). Driver details as read from the DMER form: licence ‹licence›, first name ‹first name›, surname ‹surname›. ‹AI comment›" |
 | Case creation failed | (normal for the outcome) | | | | AI comment + "The case could not be created for this DMER (‹error›)." |
 
 Option-set values: `aiProcessedStatus` NA 100000000, InProgress 100000001, Proccessed 100000002,

@@ -12,12 +12,13 @@ The integers are Mercury (Dynamics) option-set values. What each case sends
 (confirmed with Mercury, 2026-11-20):
 
 - an AI outcome: ``Proccessed``, and the priority, queue and status
-  :data:`OUTCOME_ROUTING` gives the outcome; ``notes`` is the comment;
+  :data:`OUTCOME_ROUTING` gives the outcome; ``notes`` is the comment. ``IN``
+  has no status: ``aiDmerStatus`` is left out of the body (2026-12-04);
 - a duplicate: ``Proccessed``, ``aiIsDuplicate`` true and a "Duplicate"
   note -- nothing else;
 - a processing error (any fallback: the pipeline could not decide): ``Error``,
-  routed to Intake as ``IN`` (Regular, Team - Intake, Adjudicate); ``notes``
-  carries "Unable to AI process due to error" and the details;
+  routed to Intake as ``IN`` (Regular, Team - Intake, no ``aiDmerStatus``);
+  ``notes`` carries "Unable to AI process due to error" and the details;
 - an outcome whose driver link (``add_driver``) failed: the same processing
   error, for Intake to review by hand; ``notes`` says the driver could not be
   linked, with Mercury's error, then the AI's own comment;
@@ -75,12 +76,14 @@ class Routing:
 
     priority: AiDpsPriority
     queue: AiQueue
-    status: AiDmerStatus
+    status: AiDmerStatus | None  # None: aiDmerStatus is not sent
 
 
 OUTCOME_ROUTING: Final[dict[str, Routing]] = {
     "CP": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.MANUAL_PASS),
-    "IN": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.ADJUDICATE),
+    # IN (and every processing error, sent as IN): no DMER status -- Intake
+    # sets it after review.
+    "IN": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, None),
     "PR": Routing(
         AiDpsPriority.REGULAR, AiQueue.TEAM_ADJUDICATORS, AiDmerStatus.ADJUDICATE
     ),
@@ -170,10 +173,12 @@ def ai_status_request(
     )
     if case_note and not driver_link_error:
         notes = f"{notes} {case_note}".strip() if notes else case_note
-    return {
+    body: dict[str, Any] = {
         "aiProcessedStatus": int(status),
         "aiDpsPriority": int(routing.priority),
         "aiQueue": int(routing.queue),
-        "aiDmerStatus": int(routing.status),
-        "notes": notes or "",
     }
+    if routing.status is not None:
+        body["aiDmerStatus"] = int(routing.status)
+    body["notes"] = notes or ""
+    return body

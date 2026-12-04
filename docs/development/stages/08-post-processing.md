@@ -125,13 +125,16 @@ only required field:
 | Case | `aiProcessedStatus` | `aiDpsPriority` | `aiQueue` | `aiDmerStatus` | Other |
 |---|---|---|---|---|---|
 | Outcome `CP` | Proccessed | Regular | Team - Intake | Manual Pass | `notes` = comment |
-| Outcome `IN` | Proccessed | Regular | Team - Intake | Adjudicate | `notes` = comment |
+| Outcome `IN` | Proccessed | Regular | Team - Intake | *not sent* | `notes` = comment |
 | Outcome `PR` | Proccessed | Regular | Team - Adjudicators | Adjudicate | `notes` = comment |
 | Outcome `PU` | Proccessed | Urgent/ Immediate | Team - Adjudicators | Adjudicate | `notes` = comment |
 | Outcome `TCM` | Proccessed | Regular | Team - Case Managers | Adjudicate | `notes` = comment |
 | Outcome `CR` | Proccessed | Critical Review | Team - Adjudicators | Adjudicate | `notes` = comment |
 | Duplicate (I-7) | Proccessed | — | — | — | `aiIsDuplicate: true`, `notes` = "Duplicate of DMER <guid>." |
-| Processing error (any fallback, `decided_by = FALLBACK`) | **Error** | Regular | Team - Intake | Adjudicate | `notes` = "Unable to AI process due to error. <details>" |
+| Processing error (any fallback, `decided_by = FALLBACK`) | **Error** | Regular | Team - Intake | *not sent* | `notes` = "Unable to AI process due to error. <details>" |
+
+`aiDmerStatus` is left out of the body for `IN` and for every processing error (sent as `IN`),
+so Mercury holds no DMER status until Intake sets one (2026-12-04).
 
 Option-set values: `aiProcessedStatus` NA 100000000, InProgress 100000001, Proccessed 100000002,
 Error 100000003; `aiDmerStatus` Adjudicate 100000000, Reject 100000001, Clean Pass 100000002,

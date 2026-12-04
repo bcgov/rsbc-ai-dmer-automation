@@ -105,7 +105,7 @@ def test_update_outcome_posts_the_ai_status_with_the_idempotency_key():
     ("outcome", "priority", "queue", "status"),
     [
         ("CP", REGULAR, INTAKE, MANUAL_PASS),
-        ("IN", REGULAR, INTAKE, ADJUDICATE),
+        ("IN", REGULAR, INTAKE, None),  # IN: no aiDmerStatus
         ("PR", REGULAR, ADJUDICATORS, ADJUDICATE),
         ("PU", URGENT, ADJUDICATORS, ADJUDICATE),
         ("TCM", REGULAR, CASE_MANAGERS, ADJUDICATE),
@@ -117,7 +117,9 @@ def test_each_outcome_sets_its_priority_queue_and_status(
 ):
     body = _sent_body("UPDATE_OUTCOME", {**PAYLOAD, "outcome_code": outcome})
     assert (body["aiProcessedStatus"], body["aiDpsPriority"]) == (PROCESSED, priority)
-    assert (body["aiQueue"], body["aiDmerStatus"]) == (queue, status)
+    assert (body["aiQueue"], body.get("aiDmerStatus")) == (queue, status)
+    # IN leaves the key out entirely -- not null, not 0
+    assert ("aiDmerStatus" in body) is (status is not None)
 
 
 def test_a_fallback_is_a_processing_error_sent_to_intake_as_in():
@@ -134,7 +136,6 @@ def test_a_fallback_is_a_processing_error_sent_to_intake_as_in():
         "aiProcessedStatus": ERROR,
         "aiDpsPriority": REGULAR,
         "aiQueue": INTAKE,
-        "aiDmerStatus": ADJUDICATE,
         "notes": "Unable to AI process due to error. The PDF could not be read.",
     }
 
@@ -172,7 +173,6 @@ def test_an_outcome_whose_driver_link_failed_goes_to_intake_as_an_error(duplicat
         "aiProcessedStatus": ERROR,
         "aiDpsPriority": REGULAR,
         "aiQueue": INTAKE,
-        "aiDmerStatus": ADJUDICATE,
         "notes": (
             "Unable to AI process due to error: the driver could not be linked "
             "to the DMER (Mercury write POST rejected: Driver not found). "
