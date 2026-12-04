@@ -99,7 +99,16 @@ def test_extract_top_level_computes_cutoff_from_same_call():
                 ],
             }
         ],
-        documents=[{"fields": {"dl_number": {"valueString": "1", "confidence": 1}}}],
+        documents=[
+            {
+                "fields": {
+                    "dl_number": {"valueString": "1", "confidence": 1},
+                    "reason_for_examination_and_class_present": {
+                        "valueString": "REASON FOR EXAMINATION AND CLASS"
+                    },
+                }
+            }
+        ],
     )
     client = _FakeClient(result)
 
@@ -110,3 +119,60 @@ def test_extract_top_level_computes_cutoff_from_same_call():
     assert extraction.cutoff.has_header is True
     assert extraction.cutoff.has_signature is False
     assert extraction.cutoff.is_cutoff is True
+
+
+def test_extract_top_level_keeps_document_confidence_and_located_count():
+    # GIVEN the model's document confidence and two fields, one found
+    result = DIResult(
+        content="",
+        documents=[
+            {
+                "confidence": 0.067,
+                "fields": {
+                    "form_version": {
+                        "valueString": "MV 2402 (02/16)",
+                        "content": "MV 2402 (02/16)",
+                        "confidence": 0.959,
+                    },
+                    "doctor_signature": {"type": "signature", "confidence": None},
+                },
+            }
+        ],
+    )
+
+    # WHEN extracting top-level fields
+    extraction = extract_top_level(_FakeClient(result), "dmer-custom-v1", b"%PDF")
+
+    # THEN both are kept (they go into top_level.json as evidence)
+    assert extraction.document_confidence == 0.067
+    assert extraction.located_field_count == 1
+    assert extraction.model_dump(mode="json")["document_confidence"] == 0.067
+
+
+def test_extract_top_level_without_documents_has_no_confidence():
+    extraction = extract_top_level(
+        _FakeClient(DIResult(content="", documents=[])), "dmer-custom-v1", b"%PDF"
+    )
+    assert extraction.document_confidence is None
+    assert extraction.located_field_count == 0
+
+
+def test_extract_top_level_records_the_doctor_signature():
+    result = DIResult(
+        content="",
+        documents=[
+            {
+                "confidence": 0.999,
+                "fields": {
+                    "doctor_signature": {
+                        "type": "signature",
+                        "valueSignature": "signed",
+                    }
+                },
+            }
+        ],
+    )
+    extraction = extract_top_level(_FakeClient(result), "dmer-custom-v1", b"%PDF")
+    assert extraction.doctor_signature == "signed"
+    # the signature field's own value is kept as "signed" too
+    assert extraction.fields["doctor_signature"].value == "signed"

@@ -130,6 +130,8 @@ def build_application(
             prompt_version=settings.prompt_version,
             ocr_concurrency=settings.ocr_concurrency,
             not_a_dmer_check=settings.not_a_dmer_check,
+            not_a_dmer_min_confidence=settings.not_a_dmer_min_confidence,
+            doctor_signature_check=settings.doctor_signature_check,
         ),
         blob=blob,
         di_custom=di_custom,

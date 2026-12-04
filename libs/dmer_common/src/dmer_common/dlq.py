@@ -34,6 +34,7 @@ from .db.processing_error import FailureCategory
 # Reason codes (processing_error.reason_code; 10-dlq-drain.md "Reason codes").
 PERMANENT_UNREADABLE_DOCUMENT: Final = "PERMANENT_UNREADABLE_DOCUMENT"
 PERMANENT_NOT_A_DMER_FORM: Final = "PERMANENT_NOT_A_DMER_FORM"
+PERMANENT_NO_DOCTOR_SIGNATURE: Final = "PERMANENT_NO_DOCTOR_SIGNATURE"
 PERMANENT_DOCUMENT_GONE: Final = "PERMANENT_DOCUMENT_GONE"
 TRANSIENT_LOCK_EXPIRED: Final = "TRANSIENT_LOCK_EXPIRED"
 TRANSIENT_DB_FAILURE: Final = "TRANSIENT_DB_FAILURE"
@@ -53,8 +54,9 @@ FALLBACK_REASONS: Final = {
     PERMANENT_UNREADABLE_DOCUMENT: "The DMER PDF could not be read.",
     PERMANENT_NOT_A_DMER_FORM: (
         "The document does not appear to be a DMER form, or is too incomplete "
-        "to identify (neither the form header nor the examiner section was found)."
+        "to identify."
     ),
+    PERMANENT_NO_DOCTOR_SIGNATURE: "No doctor signature was found on the DMER.",
     PERMANENT_DOCUMENT_GONE: "The DMER no longer exists in Mercury.",
 }
 
@@ -70,6 +72,10 @@ _APPLICATION_REASONS: Final = {
         FailureCategory.PERMANENT_BUSINESS,
         PERMANENT_NOT_A_DMER_FORM,
     ),
+    "NO_DOCTOR_SIGNATURE": (
+        FailureCategory.PERMANENT_BUSINESS,
+        PERMANENT_NO_DOCTOR_SIGNATURE,
+    ),
     "DB_READ_FAILED": (FailureCategory.TRANSIENT, TRANSIENT_DB_FAILURE),
     "DB_WRITE_FAILED": (FailureCategory.TRANSIENT, TRANSIENT_DB_FAILURE),
     "SOURCE_DOWNLOAD_FAILED": (FailureCategory.TRANSIENT, TRANSIENT_STORAGE_FAILURE),
@@ -84,6 +90,7 @@ _APPLICATION_REASONS: Final = {
 _REASON_CODE_CATEGORIES: Final = {
     PERMANENT_UNREADABLE_DOCUMENT: FailureCategory.PERMANENT_BUSINESS,
     PERMANENT_NOT_A_DMER_FORM: FailureCategory.PERMANENT_BUSINESS,
+    PERMANENT_NO_DOCTOR_SIGNATURE: FailureCategory.PERMANENT_BUSINESS,
     PERMANENT_DOCUMENT_GONE: FailureCategory.PERMANENT_BUSINESS,
 }
 

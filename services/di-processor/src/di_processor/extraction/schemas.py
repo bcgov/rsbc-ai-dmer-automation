@@ -107,6 +107,11 @@ class CutoffFlags(BaseModel):
     header_anchors: list[str] = Field(default_factory=list)
     signature_anchors: list[str] = Field(default_factory=list)
     signature_fields: list[str] = Field(default_factory=list)
+    # Whether each field read its printed text (cutoff.HEADER_FIELD /
+    # SIGNATURE_FIELD). The not-a-DMER check needs either; the header band also
+    # needs HEADER_FIELD's. None in output written before these existed.
+    header_field_matched: bool | None = None
+    signature_field_matched: bool | None = None
 
 
 class TopLevelExtraction(BaseModel):
@@ -122,6 +127,16 @@ class TopLevelExtraction(BaseModel):
 
     fields: dict[str, TopLevelField] = Field(default_factory=dict)
     cutoff: CutoffFlags = Field(default_factory=CutoffFlags)
+    # The model's confidence that page 1 is the form it was trained on
+    # (``analyzeResult.documents[0].confidence``); None when it returned no
+    # document. The not-a-DMER check requires it (cutoff.not_a_dmer_reason).
+    document_confidence: float | None = None
+    # How many of the model's fields it actually found on the page (evidence
+    # for tuning; the model emits every trained field, found or not).
+    located_field_count: int | None = None
+    # The doctor_signature box: "signed", "unsigned" or "not found"
+    # (cutoff.doctor_signature_status); only "signed" passes the check.
+    doctor_signature: str | None = None
 
 
 class CombinedExtraction(BaseModel):

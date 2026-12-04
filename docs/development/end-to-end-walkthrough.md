@@ -296,6 +296,7 @@ Team - DIP Adjudicators 100000005 · `aiDpsPriority` Regular 100000000, Urgent/ 
   "dmerId": "<documentRecordId>" }
 ```
 Response `{"resultMessage", "driverOpenCase": {"caseId", "caseTitle", "caseType", "dmerStatus"}}`.
+When the driver has no open case, `driverOpenCase` is still there with every field `""`.
 When Mercury's record of the driver has no first name or no surname, the publisher takes **both**
 names from the form (`combined.json`) if the form's licence and surname agree with Mercury's and
 the form gives both; the comment then adds "The driver's first name and surname were taken from the
@@ -584,8 +585,9 @@ without someone trying to post it.
    - **`MAP_DRIVER`** → W2 `add_driver`.
    - **`CREATE_CASE`** →
      0. **the AI linked the driver** (`MAP_DRIVER` sent; the publisher saved `add_driver`'s
-        `driverOpenCase` on this row): a real active case → nothing sent; no active case, or the
-        placeholder driver's case (title starting with `00000000`) → W3 `add_case`;
+        `driverOpenCase` on this row): a real active case → nothing sent; no active case (missing,
+        or every field empty), or the placeholder driver's case (title starting with `00000000`)
+        → W3 `add_case`;
      1. DMER arrived with a case (`mercury_case_id`) → nothing sent (`skipped: dmer_has_case`);
      2. else R4 `drivers/lookup` (from the write base): the driver has an open case → nothing sent
         (`skipped: driver_has_open_case`; Intake attaches it);
@@ -803,14 +805,14 @@ resolves the case).
 |---|---|
 | an active case with a real title | nothing (`driver_has_open_case`) |
 | the placeholder driver's case (title starting with `00000000`) — not expected for a real licence (to confirm with Mercury) | W3 `add_case` |
-| no active case | W3 `add_case` |
+| no active case: missing, or every field empty (no `caseId`, no `caseTitle`), which is what Mercury returns when there is none | W3 `add_case` |
 
 **Otherwise:**
 
 | DMER has a case (from the batch) | Driver has an open case (live lookup) | What the publisher does |
 |---|---|---|
 | yes | — | nothing (`dmer_has_case`) |
-| no | yes | nothing (`driver_has_open_case`) — Intake attaches it |
+| no | yes (an `activeCase` with an id or title; an all-empty one counts as none) | nothing (`driver_has_open_case`) — Intake attaches it |
 | no | no | W3 `add_case` (`driverId` = licence) |
 
 ### S16. Non-DMER records on the page

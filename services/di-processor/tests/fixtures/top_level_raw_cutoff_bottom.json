@@ -1,5 +1,5 @@
 {
-  "_comment": "Trimmed from a real rsbc-ocr-dmer-v9 analyze result (services/diocr-poc/smoke_out/top_level_raw.json) of a DMER whose page 1 is cut off at the bottom (sections F/G sliced; examiner/signature block missing). Only header (y<11%) and bottom (y>90%) lines are kept; fax number masked.",
+  "_comment": "Trimmed from a real rsbc-ocr-dmer-v9 analyze result (services/diocr-poc/smoke_out/top_level_raw.json) of a DMER whose page 1 is cut off at the bottom (sections F/G sliced; examiner/signature block missing). Only header (y<11%) and bottom (y>90%) lines are kept; fax number masked. documents[0].confidence (dropped by the trim) is set to 0.998, the value DEV measured for real cut-off DMERs (2026-12).",
   "pages": [
     {
       "pageNumber": 1,
@@ -338,6 +338,7 @@
   "documents": [
     {
       "docType": "rsbc-ocr-dmer-v9",
+      "confidence": 0.998,
       "fields": {
         "doctor_signature": {
           "type": "signature"

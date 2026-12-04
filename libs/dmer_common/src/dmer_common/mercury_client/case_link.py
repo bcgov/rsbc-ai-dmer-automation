@@ -71,6 +71,18 @@ def is_placeholder_case(case: Mapping[str, Any] | None) -> bool:
     return title.lstrip().startswith(PLACEHOLDER_LICENCE)
 
 
+def is_empty_case(case: Mapping[str, Any] | None) -> bool:
+    """True when *case* names no case: no id and no title. Mercury's
+    ``add_driver`` always answers with a ``driverOpenCase`` object, all
+    fields "" when the driver has no open case -- that is no case, not an
+    open one (TEST, 2026-12-03: such DMERs got no case)."""
+    if not case:
+        return True
+    case_id = str(case.get("caseId") or case.get("case_id") or "").strip()
+    title = str(case.get("caseTitle") or case.get("case_title") or "").strip()
+    return not case_id and not title
+
+
 def add_case_request(licence_number: str) -> dict[str, Any]:
     """The ``add_case`` body for the driver with *licence_number*, in the
     camelCase of Mercury DEV's Swagger."""
@@ -98,8 +110,9 @@ def open_case_id(lookup: Any) -> str | None:
     """The id of an open case in a ``drivers/lookup`` response (one driver, a
     list, or an ``items`` envelope), or None. A case without a status counts
     as open; one whose status reads closed/cancelled/inactive/complete
-    doesn't, nor does a placeholder driver's case (:func:`is_placeholder_case`).
-    An open case without an id is reported as ``"unknown"``."""
+    doesn't, nor does a placeholder driver's case (:func:`is_placeholder_case`)
+    or an empty one (:func:`is_empty_case`: no id, no title). An open case
+    without an id is reported as ``"unknown"``."""
     if isinstance(lookup, Mapping) and isinstance(lookup.get("items"), list):
         lookup = lookup["items"]
     drivers = lookup if isinstance(lookup, list) else [lookup]
@@ -107,7 +120,7 @@ def open_case_id(lookup: Any) -> str | None:
         if not isinstance(driver, Mapping):
             continue
         case = _case_of(driver)
-        if not case:
+        if is_empty_case(case):
             continue
         status = str(case.get("case_status") or case.get("caseStatus") or "").lower()
         if any(word in status for word in _CLOSED_WORDS) or is_placeholder_case(case):

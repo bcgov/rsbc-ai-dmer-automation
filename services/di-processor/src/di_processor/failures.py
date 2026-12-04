@@ -35,10 +35,15 @@ class FailureCode(str, enum.Enum):
     STALE_STATUS = "STALE_STATUS"
     SOURCE_DOWNLOAD_FAILED = "SOURCE_DOWNLOAD_FAILED"
     PDF_UNREADABLE = "PDF_UNREADABLE"
-    # Page 1 shows neither the form header nor the examiner / signature block
-    # (cutoff.not_a_dmer_form): not an MV2011C, or too incomplete to identify.
+    # Page 1 is not an MV2011C, or too incomplete to identify
+    # (cutoff.not_a_dmer_reason): the model's document confidence below the
+    # minimum, or neither the form header nor the examiner / signature block.
     # Raised deliberately after Stage A, before OCR and the LLM.
     NOT_A_DMER_FORM = "NOT_A_DMER_FORM"
+    # The doctor_signature box is not signed, or not found on page 1
+    # (cutoff.doctor_signature_status). Raised after the not-a-DMER check,
+    # before OCR and the LLM.
+    NO_DOCTOR_SIGNATURE = "NO_DOCTOR_SIGNATURE"
     DI_CUSTOM_MODEL_FAILED = "DI_CUSTOM_MODEL_FAILED"
     OCR_FAILED = "OCR_FAILED"
     LLM_CALL_FAILED = "LLM_CALL_FAILED"

@@ -37,6 +37,8 @@ def _set_required(monkeypatch):
         "POSTGRES_PASSWORD",
         "OCR_CONCURRENCY",
         "NOT_A_DMER_CHECK_ENABLED",
+        "NOT_A_DMER_MIN_CONFIDENCE",
+        "DOCTOR_SIGNATURE_CHECK_ENABLED",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -63,6 +65,10 @@ def test_loads_required_and_applies_defaults(monkeypatch):
     assert settings.ocr_concurrency == 8
     # the not-a-DMER check is on unless turned off
     assert settings.not_a_dmer_check is True
+    # a page needs the model's document confidence >= 0.95 to count as a DMER
+    assert settings.not_a_dmer_min_confidence == 0.95
+    # an unsigned DMER goes to Intake unless the check is turned off
+    assert settings.doctor_signature_check is True
     # unused and no store exists yet: optional, not a startup failure
     assert settings.app_configuration_endpoint is None
 
@@ -145,3 +151,30 @@ def test_not_a_dmer_check_flag_from_env(monkeypatch, raw, expected):
     monkeypatch.setenv("NOT_A_DMER_CHECK_ENABLED", raw)
 
     assert load_settings().not_a_dmer_check is expected
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("0.9", 0.9), ("1", 1.0), ("0", 0.0)])
+def test_not_a_dmer_min_confidence_from_env(monkeypatch, raw, expected):
+    """GIVEN NOT_A_DMER_MIN_CONFIDENCE WHEN load_settings THEN it is used."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("NOT_A_DMER_MIN_CONFIDENCE", raw)
+
+    assert load_settings().not_a_dmer_min_confidence == expected
+
+
+@pytest.mark.parametrize("raw", ["1.5", "-0.1", "high"])
+def test_not_a_dmer_min_confidence_out_of_range_fails_startup(monkeypatch, raw):
+    """GIVEN a value that isn't a number from 0 to 1 THEN startup fails."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("NOT_A_DMER_MIN_CONFIDENCE", raw)
+
+    with pytest.raises(ConfigError):
+        load_settings()
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("false", False), ("true", True)])
+def test_doctor_signature_check_flag_from_env(monkeypatch, raw, expected):
+    _set_required(monkeypatch)
+    monkeypatch.setenv("DOCTOR_SIGNATURE_CHECK_ENABLED", raw)
+
+    assert load_settings().doctor_signature_check is expected

@@ -51,6 +51,7 @@ def _field_value(raw: dict[str, Any]) -> str:
         "valueInteger",
         "valuePhoneNumber",
         "valueTime",
+        "valueSignature",
         "content",
     ):
         val = raw.get(key)
@@ -89,6 +90,8 @@ def extract_top_level(
     fields = documents[0].get("fields", {}) if documents else {}
     document_confidence = documents[0].get("confidence") if documents else None
     mapped = map_di_fields(fields)
+    located = cutoff.located_field_count(fields)
+    signature = cutoff.doctor_signature_status(fields)
     # Cut-off check reuses this call's full-page layout (no extra DI call).
     flags = cutoff.detect_cutoff(result.pages[0] if result.pages else None, fields)
     _log.info(
@@ -96,14 +99,21 @@ def extract_top_level(
         extra={
             "model_id": model_id,
             "field_count": len(mapped),
-            # Evidence for tuning the not-a-DMER check (not used by it yet):
-            # the model's confidence that the page is its form, and how many
-            # of its fields it actually found (field_count is every field).
+            # The model's confidence that the page is its form (the
+            # not-a-DMER check requires it) and how many of its fields it
+            # actually found (field_count is every field).
             "document_confidence": document_confidence,
-            "located_field_count": cutoff.located_field_count(fields),
+            "located_field_count": located,
             "has_header": flags.has_header,
             "has_signature": flags.has_signature,
             "is_cutoff": flags.is_cutoff,
+            "doctor_signature": signature,
         },
     )
-    return TopLevelExtraction(fields=mapped, cutoff=flags)
+    return TopLevelExtraction(
+        fields=mapped,
+        cutoff=flags,
+        document_confidence=document_confidence,
+        located_field_count=located,
+        doctor_signature=signature,
+    )
