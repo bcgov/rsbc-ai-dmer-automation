@@ -88,7 +88,6 @@ def main() -> int:
         "POSTGRES": resource_name("psql", "shared", env, inst),
         "POSTGRES_HOST": f"{resource_name('psql', 'shared', env, inst)}.postgres.database.azure.com",
         "POSTGRES_DB": "dmer",
-        "POSTGRES_PASSWORD_AUTH": str(cfg["postgres"]["passwordAuthEnabled"]).lower(),
         "DOC_INTEL": resource_name("di", "shared", env, inst),
         "DOC_INTEL_ENDPOINT": f"https://{resource_name('di', 'shared', env, inst)}.cognitiveservices.azure.com/",
         "DI_MODEL_ID": cfg["documentIntelligence"]["customModelId"],
