@@ -13,11 +13,12 @@ The integers are Mercury (Dynamics) option-set values. What each case sends
 
 - an AI outcome: ``Proccessed``, and the priority, queue and status
   :data:`OUTCOME_ROUTING` gives the outcome; ``notes`` is the comment. ``IN``
-  has no status: ``aiDmerStatus`` is left out of the body (2026-12-04);
+  has no DMER status: ``aiDmerStatus`` is sent as ``-1``, Mercury's "empty"
+  (2026-12-04; leaving the field out made Mercury TEST answer HTTP 500);
 - a duplicate: ``Proccessed``, ``aiIsDuplicate`` true and a "Duplicate"
   note -- nothing else;
 - a processing error (any fallback: the pipeline could not decide): ``Error``,
-  routed to Intake as ``IN`` (Regular, Team - Intake, no ``aiDmerStatus``);
+  routed to Intake as ``IN`` (Regular, Team - Intake, ``aiDmerStatus`` -1);
   ``notes`` carries "Unable to AI process due to error" and the details;
 - an outcome whose driver link (``add_driver``) failed: the same processing
   error, for Intake to review by hand; ``notes`` says the driver could not be
@@ -48,6 +49,7 @@ class AiProcessedStatus(IntEnum):
 
 
 class AiDmerStatus(IntEnum):
+    EMPTY = -1  # no DMER status (IN and processing errors): Intake sets it
     ADJUDICATE = 100000000
     REJECT = 100000001
     CLEAN_PASS = 100000002
@@ -76,14 +78,14 @@ class Routing:
 
     priority: AiDpsPriority
     queue: AiQueue
-    status: AiDmerStatus | None  # None: aiDmerStatus is not sent
+    status: AiDmerStatus
 
 
 OUTCOME_ROUTING: Final[dict[str, Routing]] = {
     "CP": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.MANUAL_PASS),
     # IN (and every processing error, sent as IN): no DMER status -- Intake
     # sets it after review.
-    "IN": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, None),
+    "IN": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.EMPTY),
     "PR": Routing(
         AiDpsPriority.REGULAR, AiQueue.TEAM_ADJUDICATORS, AiDmerStatus.ADJUDICATE
     ),
@@ -173,12 +175,10 @@ def ai_status_request(
     )
     if case_note and not driver_link_error:
         notes = f"{notes} {case_note}".strip() if notes else case_note
-    body: dict[str, Any] = {
+    return {
         "aiProcessedStatus": int(status),
         "aiDpsPriority": int(routing.priority),
         "aiQueue": int(routing.queue),
+        "aiDmerStatus": int(routing.status),
+        "notes": notes or "",
     }
-    if routing.status is not None:
-        body["aiDmerStatus"] = int(routing.status)
-    body["notes"] = notes or ""
-    return body

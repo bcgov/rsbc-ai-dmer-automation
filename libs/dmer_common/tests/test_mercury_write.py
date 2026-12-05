@@ -68,6 +68,7 @@ PAYLOAD = {
 # Mercury's option-set values (SetDmerAIProccessedStatus).
 PROCESSED, ERROR = 100000002, 100000003
 ADJUDICATE, MANUAL_PASS = 100000000, 100000003
+EMPTY_STATUS = -1  # aiDmerStatus for IN and processing errors
 INTAKE, ADJUDICATORS, CASE_MANAGERS = 100000000, 100000001, 100000002
 REGULAR, URGENT, CRITICAL = 100000000, 100000001, 100000003
 
@@ -105,7 +106,7 @@ def test_update_outcome_posts_the_ai_status_with_the_idempotency_key():
     ("outcome", "priority", "queue", "status"),
     [
         ("CP", REGULAR, INTAKE, MANUAL_PASS),
-        ("IN", REGULAR, INTAKE, None),  # IN: no aiDmerStatus
+        ("IN", REGULAR, INTAKE, EMPTY_STATUS),  # IN: "empty", -1
         ("PR", REGULAR, ADJUDICATORS, ADJUDICATE),
         ("PU", URGENT, ADJUDICATORS, ADJUDICATE),
         ("TCM", REGULAR, CASE_MANAGERS, ADJUDICATE),
@@ -117,9 +118,7 @@ def test_each_outcome_sets_its_priority_queue_and_status(
 ):
     body = _sent_body("UPDATE_OUTCOME", {**PAYLOAD, "outcome_code": outcome})
     assert (body["aiProcessedStatus"], body["aiDpsPriority"]) == (PROCESSED, priority)
-    assert (body["aiQueue"], body.get("aiDmerStatus")) == (queue, status)
-    # IN leaves the key out entirely -- not null, not 0
-    assert ("aiDmerStatus" in body) is (status is not None)
+    assert (body["aiQueue"], body["aiDmerStatus"]) == (queue, status)
 
 
 def test_a_fallback_is_a_processing_error_sent_to_intake_as_in():
@@ -136,6 +135,7 @@ def test_a_fallback_is_a_processing_error_sent_to_intake_as_in():
         "aiProcessedStatus": ERROR,
         "aiDpsPriority": REGULAR,
         "aiQueue": INTAKE,
+        "aiDmerStatus": EMPTY_STATUS,
         "notes": "Unable to AI process due to error. The PDF could not be read.",
     }
 
@@ -173,6 +173,7 @@ def test_an_outcome_whose_driver_link_failed_goes_to_intake_as_an_error(duplicat
         "aiProcessedStatus": ERROR,
         "aiDpsPriority": REGULAR,
         "aiQueue": INTAKE,
+        "aiDmerStatus": EMPTY_STATUS,
         "notes": (
             "Unable to AI process due to error: the driver could not be linked "
             "to the DMER (Mercury write POST rejected: Driver not found). "
