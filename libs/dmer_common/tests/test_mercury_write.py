@@ -140,18 +140,24 @@ def test_a_fallback_is_a_processing_error_sent_to_intake_as_in():
     }
 
 
-def test_a_duplicate_sends_only_the_duplicate_flag_and_note():
+@pytest.mark.parametrize("outcome", ["CP", "IN", "PU"])
+def test_a_duplicate_is_routed_to_intake_with_the_duplicate_flag(outcome):
+    # Whatever the outcome: Processed, Regular, Team - Intake, no DMER status
+    # (-1) -- Mercury TEST answers HTTP 500 to a body without aiDmerStatus.
     body = _sent_body(
         "UPDATE_OUTCOME",
         {
             **PAYLOAD,
-            "outcome_code": "CP",
+            "outcome_code": outcome,
             "is_duplicate": True,
             "duplicate_of_document_guid": "other-guid",
         },
     )
     assert body == {
         "aiProcessedStatus": PROCESSED,
+        "aiDpsPriority": REGULAR,
+        "aiQueue": INTAKE,
+        "aiDmerStatus": EMPTY_STATUS,
         "aiIsDuplicate": True,
         "notes": "Duplicate of DMER other-guid.",
     }
@@ -225,6 +231,9 @@ def test_a_mark_duplicate_row_queued_before_is_sent_as_a_duplicate():
     )
     assert body == {
         "aiProcessedStatus": PROCESSED,
+        "aiDpsPriority": REGULAR,
+        "aiQueue": INTAKE,
+        "aiDmerStatus": EMPTY_STATUS,
         "aiIsDuplicate": True,
         "notes": "Duplicate",
     }

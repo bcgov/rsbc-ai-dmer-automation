@@ -130,7 +130,7 @@ only required field:
 | Outcome `PU` | Proccessed | Urgent/ Immediate | Team - Adjudicators | Adjudicate | `notes` = comment |
 | Outcome `TCM` | Proccessed | Regular | Team - Case Managers | Adjudicate | `notes` = comment |
 | Outcome `CR` | Proccessed | Critical Review | Team - Adjudicators | Adjudicate | `notes` = comment |
-| Duplicate (I-7) | Proccessed | — | — | — | `aiIsDuplicate: true`, `notes` = "Duplicate of DMER <guid>." |
+| Duplicate (I-7) | Proccessed | Regular | Team - Intake | `-1` (empty) | `aiIsDuplicate: true`, `notes` = "Duplicate of DMER <guid>." |
 | Processing error (any fallback, `decided_by = FALLBACK`) | **Error** | Regular | Team - Intake | `-1` (empty) | `notes` = "Unable to AI process due to error. <details>" |
 
 `aiDmerStatus` is `-1` (Mercury's "empty") for `IN` and for every processing error (sent as `IN`),
