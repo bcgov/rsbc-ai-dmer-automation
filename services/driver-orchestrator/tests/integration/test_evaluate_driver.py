@@ -61,10 +61,11 @@ async def _add_document(conn, driver_key, evaluation_id, *, day, outcome, hash_)
     doc = str(
         await _scalar(
             conn,
-            "INSERT INTO dmer_document (document_guid, pipeline_status, current_stage, "
-            "received_date, driver_key, driver_resolved_by) VALUES (gen_random_uuid(), "
-            "'AWAITING_DRIVER_COMPLETION', 'DECISION', :r, :k, 'LICENCE_LOOKUP') "
-            "RETURNING id",
+            "INSERT INTO dmer_document (document_guid, document_name, pipeline_status, "
+            "current_stage, received_date, driver_key, driver_resolved_by) VALUES "
+            "(gen_random_uuid(), :n, 'AWAITING_DRIVER_COMPLETION', 'DECISION', :r, :k, "
+            "'LICENCE_LOOKUP') RETURNING id",
+            n=f"DMER-FAKE-{day}.pdf",
             r=datetime(2026, 10, day, tzinfo=UTC),
             k=driver_key,
         )
@@ -493,6 +494,8 @@ def test_mercury_upload_dates_decide_which_copy_is_processed():
             # Mercury is told the rejected copy is a duplicate of the processed one
             assert rejected_payload["is_duplicate"] is True
             assert rejected_payload["duplicate_of_document_guid"] == guids[first]
+            # what Mercury's note names: the retained DMER's file name
+            assert rejected_payload["duplicate_of_document_name"] == "DMER-FAKE-1.pdf"
 
     asyncio.run(run())
 

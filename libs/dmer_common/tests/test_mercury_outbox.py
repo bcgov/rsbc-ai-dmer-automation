@@ -66,6 +66,7 @@ def test_duplicate_and_proposed_driver_add_their_operations_in_order():
     rows = _rows(
         is_duplicate=True,
         duplicate_of_document_guid="guid-0",
+        duplicate_of_document_name="DMER-0001 - FAKE.pdf",
         proposed_driver=True,
         proposed_mercury_driver_id="M-8",
     )
@@ -77,6 +78,9 @@ def test_duplicate_and_proposed_driver_add_their_operations_in_order():
     assert by_op[_O.MAP_DRIVER]["mercury_driver_id"] == "M-8"
     assert by_op[_O.UPDATE_OUTCOME]["is_duplicate"] is True  # I-7
     assert by_op[_O.UPDATE_OUTCOME]["duplicate_of_document_guid"] == "guid-0"
+    assert (
+        by_op[_O.UPDATE_OUTCOME]["duplicate_of_document_name"] == "DMER-0001 - FAKE.pdf"
+    )
 
 
 def test_map_driver_carries_what_mercurys_add_driver_needs():
@@ -97,6 +101,7 @@ def test_a_decision_that_is_not_a_duplicate_carries_no_duplicate_fields():
     outcome = _rows()[-1]
     assert "is_duplicate" not in outcome.payload
     assert "duplicate_of_document_guid" not in outcome.payload
+    assert "duplicate_of_document_name" not in outcome.payload
 
 
 def test_idempotency_keys_are_deterministic_and_distinct_per_operation():

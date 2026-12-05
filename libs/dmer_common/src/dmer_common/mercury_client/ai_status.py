@@ -125,7 +125,7 @@ def ai_status_request(
     notes: str | None,
     processing_error: bool = False,
     is_duplicate: bool = False,
-    duplicate_of_document_guid: str | None = None,
+    duplicate_of_document_name: str | None = None,
     driver_link_error: str | None = None,
     case_error: str | None = None,
     form_driver_note: str | None = None,
@@ -135,7 +135,9 @@ def ai_status_request(
 
     *processing_error*: the pipeline could not decide (a fallback); the DMER
     goes to Intake as IN with status Error. *is_duplicate*: the duplicate
-    flag and note, routed like IN (Regular, Team - Intake, status -1). *driver_link_error*: linking the
+    flag and note, routed like IN (Regular, Team - Intake, status -1); the
+    note names the retained DMER by *duplicate_of_document_name* (its file
+    name), or is just "Duplicate." without one -- never the DMER id. *driver_link_error*: linking the
     driver failed -- sent as a processing error whatever the outcome (or
     duplicate), so Intake reviews it; *form_driver_note* (the driver's
     details as read from the form, :func:`dmer_common.form_driver.form_driver_note`)
@@ -161,8 +163,10 @@ def ai_status_request(
         notes = f"{detail} {notes}".strip() if notes else detail
     elif is_duplicate:
         note = DUPLICATE_NOTE
-        if duplicate_of_document_guid:
-            note = f"{DUPLICATE_NOTE} of DMER {duplicate_of_document_guid}."
+        name = (duplicate_of_document_name or "").strip()
+        if name:
+            # The retained DMER's file name, never its id.
+            note = f"{DUPLICATE_NOTE} of DMER file {name}."
         if case_note:
             note = f"{note} {case_note}"
         # Routed like IN: Regular, Team - Intake, no DMER status (-1).

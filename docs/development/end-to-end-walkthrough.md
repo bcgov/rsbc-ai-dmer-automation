@@ -276,7 +276,7 @@ The DMER is in the path; the body (`aiProcessedStatus` required):
 | PU | Proccessed | Urgent/ Immediate | Team - Adjudicators | Adjudicate | AI comment |
 | TCM | Proccessed | Regular | Team - Case Managers | Adjudicate | AI comment |
 | CR | Proccessed | Critical Review | Team - Adjudicators | Adjudicate | AI comment |
-| Duplicate | Proccessed | Regular | Team - Intake | `-1` (empty) | `aiIsDuplicate: true`, "Duplicate of DMER ‹guid›." |
+| Duplicate | Proccessed | Regular | Team - Intake | `-1` (empty) | `aiIsDuplicate: true`, "Duplicate of DMER file ‹retained DMER's file name›." (never the DMER id) |
 | Processing error (any fallback) | **Error** | Regular | Team - Intake | `-1` (empty) | "Unable to AI process due to error. ‹details›" |
 | Driver link failed | **Error** | Regular | Team - Intake | `-1` (empty) | "Unable to AI process due to error: the driver could not be linked to the DMER (‹error›). Driver details as read from the DMER form: licence ‹licence›, first name ‹first name›, surname ‹surname›. ‹AI comment›" |
 | Case creation failed | (normal for the outcome) | | | | AI comment + "The case could not be created for this DMER (‹error›)." |
@@ -676,7 +676,7 @@ Same `comparison_hash` in one batch → the **newest** (by Mercury's `uploadedDa
 gateway's own `drivers/lookup`; ties by `received_date`, then `document_guid`) is processed on its
 own rule outcome; older copies get `is_duplicate = true`, `duplicate_of_document_id = newest`,
 **whatever the outcomes**. Outbox for a rejected copy: `UPDATE_OUTCOME` with `is_duplicate: true` →
-W1 sends `aiIsDuplicate: true` + "Duplicate of DMER ‹guid›.", routed like IN (Regular,
+W1 sends `aiIsDuplicate: true` + "Duplicate of DMER file ‹file name›." (the retained DMER's file name, never its id), routed like IN (Regular,
 Team - Intake, `aiDmerStatus` -1).
 
 ### S5. Duplicate copies with different rule outcomes

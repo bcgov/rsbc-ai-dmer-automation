@@ -44,10 +44,11 @@ async def _add_document(
     doc = str(
         await _scalar(
             conn,
-            "INSERT INTO dmer_document (document_guid, pipeline_status, current_stage, "
-            "received_date, driver_key, driver_resolved_by) VALUES (gen_random_uuid(), "
-            "'AWAITING_DRIVER_COMPLETION', 'DECISION', :r, :k, 'MERCURY_SUPPLIED') "
-            "RETURNING id",
+            "INSERT INTO dmer_document (document_guid, document_name, pipeline_status, "
+            "current_stage, received_date, driver_key, driver_resolved_by) VALUES "
+            "(gen_random_uuid(), :n, 'AWAITING_DRIVER_COMPLETION', 'DECISION', :r, :k, "
+            "'MERCURY_SUPPLIED') RETURNING id",
+            n=f"DMER-FAKE-{day}.pdf",
             r=datetime(2026, 10, day, tzinfo=UTC),
             k=driver_key,
         )
@@ -586,6 +587,13 @@ def test_decisions_and_their_outbox_rows_commit_together():
                         )
                     ).all()
                 )
+                names = dict(
+                    (
+                        await conn.execute(
+                            text("SELECT id::text, document_name FROM dmer_document")
+                        )
+                    ).all()
+                )
             decisions = (
                 DecisionRecord(
                     document_id=newer,
@@ -654,6 +662,7 @@ def test_decisions_and_their_outbox_rows_commit_together():
                 "decided_by": "AI",
                 "is_duplicate": True,
                 "duplicate_of_document_guid": guids[newer],
+                "duplicate_of_document_name": names[newer],
             }
             assert by_op[(newer, "UPDATE_OUTCOME")]["outcome_code"] == "CP"
             assert {o.status for o in outbox} == {"PENDING"}

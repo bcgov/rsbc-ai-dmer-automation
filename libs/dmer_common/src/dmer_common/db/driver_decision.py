@@ -164,6 +164,7 @@ _document = Table(
     metadata,
     Column("id", PG_UUID(as_uuid=False), primary_key=True),
     Column("document_guid", PG_UUID(as_uuid=False)),
+    Column("document_name", Text),
     Column("received_date", DateTime(timezone=True)),
     Column("pipeline_status", _pipeline_status_enum),
     Column("current_stage", _stage_enum),
@@ -799,6 +800,18 @@ class DriverDecisionRepository:
         )
         return {str(r.id): str(r.document_guid) for r in rows}
 
+    async def _document_names(self, document_ids: Collection[str]) -> dict[str, str]:
+        """File names (``document_name``) by document id; documents without
+        one are left out."""
+        if not document_ids:
+            return {}
+        rows = await self._conn.execute(
+            select(_document.c.id, _document.c.document_name).where(
+                _document.c.id.in_(list(document_ids))
+            )
+        )
+        return {str(r.id): str(r.document_name) for r in rows if r.document_name}
+
     async def _queue_decision_rows(
         self,
         decisions: Collection[DecisionRecord],
@@ -811,6 +824,14 @@ class DriverDecisionRepository:
         guids = await self._document_guids(
             {d.document_id for d in decisions}
             | {
+                d.duplicate_of_document_id
+                for d in decisions
+                if d.duplicate_of_document_id
+            }
+        )
+        # The retained DMER's file name: what a duplicate's note names.
+        names = await self._document_names(
+            {
                 d.duplicate_of_document_id
                 for d in decisions
                 if d.duplicate_of_document_id
@@ -866,6 +887,11 @@ class DriverDecisionRepository:
                 is_duplicate=d.is_duplicate,
                 duplicate_of_document_guid=(
                     guids.get(d.duplicate_of_document_id)
+                    if d.duplicate_of_document_id
+                    else None
+                ),
+                duplicate_of_document_name=(
+                    names.get(d.duplicate_of_document_id)
                     if d.duplicate_of_document_id
                     else None
                 ),

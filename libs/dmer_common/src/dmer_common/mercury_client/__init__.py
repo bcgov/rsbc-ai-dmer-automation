@@ -585,8 +585,8 @@ class MercuryClient:
                         operation == "MARK_DUPLICATE"
                         or bool(payload.get("is_duplicate"))
                     ),
-                    duplicate_of_document_guid=payload.get(
-                        "duplicate_of_document_guid"
+                    duplicate_of_document_name=payload.get(
+                        "duplicate_of_document_name"
                     ),
                     driver_link_error=payload.get("driver_link_error"),
                     case_error=payload.get("case_error"),

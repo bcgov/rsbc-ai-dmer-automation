@@ -151,6 +151,7 @@ def test_a_duplicate_is_routed_to_intake_with_the_duplicate_flag(outcome):
             "outcome_code": outcome,
             "is_duplicate": True,
             "duplicate_of_document_guid": "other-guid",
+            "duplicate_of_document_name": "DMER-0001 - FAKE.pdf",
         },
     )
     assert body == {
@@ -159,8 +160,26 @@ def test_a_duplicate_is_routed_to_intake_with_the_duplicate_flag(outcome):
         "aiQueue": INTAKE,
         "aiDmerStatus": EMPTY_STATUS,
         "aiIsDuplicate": True,
-        "notes": "Duplicate of DMER other-guid.",
+        "notes": "Duplicate of DMER file DMER-0001 - FAKE.pdf.",
     }
+
+
+@pytest.mark.parametrize("name", [None, "", "   "])
+def test_a_duplicate_note_never_carries_the_dmer_id(name):
+    # Rows queued before the file name was carried, or a DMER without one:
+    # just "Duplicate" -- the retained DMER's id is never sent.
+    body = _sent_body(
+        "UPDATE_OUTCOME",
+        {
+            **PAYLOAD,
+            "outcome_code": "CP",
+            "is_duplicate": True,
+            "duplicate_of_document_guid": "other-guid",
+            "duplicate_of_document_name": name,
+        },
+    )
+    assert body["notes"] == "Duplicate"
+    assert "other-guid" not in json.dumps(body)
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
