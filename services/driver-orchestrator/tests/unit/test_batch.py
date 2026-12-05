@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from dmer_common.db.driver_decision import BatchDocument
-from driver_orchestrator.batch import to_facts
+from driver_orchestrator.batch import to_facts, uploaded_dates
 
 
 def _row(**overrides) -> BatchDocument:
@@ -47,3 +47,45 @@ def test_missing_rule_evaluation_becomes_no_rule():
         is None
     )
     assert to_facts(_row(priority_rank=None), driver_key="d").rule is None
+
+
+def test_upload_date_is_carried_over():
+    when = datetime(2026, 12, 3, 15, 17, tzinfo=UTC)
+    assert to_facts(_row(), driver_key="d", uploaded_date=when).uploaded_date == when
+    assert to_facts(_row(), driver_key="d").uploaded_date is None
+
+
+def _driver(*documents):
+    return [{"active_documents": list(documents)}]
+
+
+def test_upload_dates_by_lower_case_guid():
+    dates = uploaded_dates(
+        _driver(
+            {"document_guid": "ABC-1", "uploaded_date": "2026-12-03T07:17:45-08:00"},
+            {"document_guid": "abc-2", "uploaded_date": "2026-12-03T15:18:33Z"},
+        )
+    )
+    assert dates == {
+        "abc-1": datetime(2026, 12, 3, 15, 17, 45, tzinfo=UTC),
+        "abc-2": datetime(2026, 12, 3, 15, 18, 33, tzinfo=UTC),
+    }
+
+
+def test_documents_without_a_usable_upload_date_are_left_out():
+    dates = uploaded_dates(
+        _driver(
+            {"document_guid": "a", "uploaded_date": None},
+            {"document_guid": "b", "uploaded_date": "garbage"},
+            {"document_guid": "c", "uploaded_date": "2026-12-03T07:17:45"},  # no zone
+            {"document_guid": None, "uploaded_date": "2026-12-03T07:17:45Z"},
+            "not a document",
+        )
+    )
+    assert dates == {}
+
+
+def test_no_upload_dates_unless_mercury_returned_exactly_one_driver():
+    doc = {"document_guid": "a", "uploaded_date": "2026-12-03T07:17:45Z"}
+    assert uploaded_dates([]) == {}
+    assert uploaded_dates(_driver(doc) + _driver(doc)) == {}

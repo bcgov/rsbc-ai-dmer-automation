@@ -17,9 +17,11 @@ Operations per decided document:
   one, and otherwise asks Mercury's ``add_case`` to create one;
 - ``UPDATE_OUTCOME`` -- always: the outcome and the reasoning (I-1, I-5,
   I-12, I-13: the reason is always in the comment). For a copy rejected as a
-  duplicate (I-7, only ever a clean pass) it carries ``is_duplicate`` and
-  ``duplicate_of_document_guid``, and Mercury is told only that it is a
-  duplicate.
+  duplicate (I-7: an older copy of the same content, an older clean pass
+  when every version is one, or a matching cut-off copy) it carries ``is_duplicate``,
+  ``duplicate_of_document_guid`` (our record) and ``duplicate_of_document_name``
+  (the retained DMER's file name -- what Mercury's note names), and Mercury
+  is told it is a duplicate.
 
 ``MARK_DUPLICATE`` is no longer queued (Mercury's SetDmerAIProccessedStatus
 takes the duplicate flag in the outcome call); the operation remains in the
@@ -152,8 +154,8 @@ def decision_comment(outcome_code: str, reason: Mapping[str, Any] | None) -> str
     cut-off, duplicates, differing fields, proposed driver)."""
     reason = reason or {}
     parts = [f"AI outcome: {outcome_code}."]
-    # Forwarded duplicates carry the highest-priority copy's reason, which is
-    # the one actually applied.
+    # Decisions made before 2026-12 carried the highest-priority copy's reason
+    # as "applied_rule" (forwarded duplicates); newer ones use their own.
     rule_reason = str(
         reason.get("applied_rule") or reason.get("rule_reason") or ""
     ).strip()
@@ -183,6 +185,7 @@ def decision_rows(
     mercury_driver_id: str | None,
     is_duplicate: bool = False,
     duplicate_of_document_guid: str | None = None,
+    duplicate_of_document_name: str | None = None,
     proposed_mercury_driver_id: str | None = None,
     proposed_driver: bool = False,
     proposed_driver_details: ProposedDriver | None = None,
@@ -223,6 +226,7 @@ def decision_rows(
         {
             "is_duplicate": True,
             "duplicate_of_document_guid": duplicate_of_document_guid,
+            "duplicate_of_document_name": duplicate_of_document_name,
         }
         if is_duplicate
         else {}

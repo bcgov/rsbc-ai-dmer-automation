@@ -68,6 +68,7 @@ PAYLOAD = {
 # Mercury's option-set values (SetDmerAIProccessedStatus).
 PROCESSED, ERROR = 100000002, 100000003
 ADJUDICATE, MANUAL_PASS = 100000000, 100000003
+EMPTY_STATUS = -1  # aiDmerStatus for IN and processing errors
 INTAKE, ADJUDICATORS, CASE_MANAGERS = 100000000, 100000001, 100000002
 REGULAR, URGENT, CRITICAL = 100000000, 100000001, 100000003
 
@@ -105,7 +106,7 @@ def test_update_outcome_posts_the_ai_status_with_the_idempotency_key():
     ("outcome", "priority", "queue", "status"),
     [
         ("CP", REGULAR, INTAKE, MANUAL_PASS),
-        ("IN", REGULAR, INTAKE, ADJUDICATE),
+        ("IN", REGULAR, INTAKE, EMPTY_STATUS),  # IN: "empty", -1
         ("PR", REGULAR, ADJUDICATORS, ADJUDICATE),
         ("PU", URGENT, ADJUDICATORS, ADJUDICATE),
         ("TCM", REGULAR, CASE_MANAGERS, ADJUDICATE),
@@ -134,12 +135,39 @@ def test_a_fallback_is_a_processing_error_sent_to_intake_as_in():
         "aiProcessedStatus": ERROR,
         "aiDpsPriority": REGULAR,
         "aiQueue": INTAKE,
-        "aiDmerStatus": ADJUDICATE,
+        "aiDmerStatus": EMPTY_STATUS,
         "notes": "Unable to AI process due to error. The PDF could not be read.",
     }
 
 
-def test_a_duplicate_sends_only_the_duplicate_flag_and_note():
+@pytest.mark.parametrize("outcome", ["CP", "IN", "PU"])
+def test_a_duplicate_is_routed_to_intake_with_the_duplicate_flag(outcome):
+    # Whatever the outcome: Processed, Regular, Team - Intake, no DMER status
+    # (-1) -- Mercury TEST answers HTTP 500 to a body without aiDmerStatus.
+    body = _sent_body(
+        "UPDATE_OUTCOME",
+        {
+            **PAYLOAD,
+            "outcome_code": outcome,
+            "is_duplicate": True,
+            "duplicate_of_document_guid": "other-guid",
+            "duplicate_of_document_name": "DMER-0001 - FAKE.pdf",
+        },
+    )
+    assert body == {
+        "aiProcessedStatus": PROCESSED,
+        "aiDpsPriority": REGULAR,
+        "aiQueue": INTAKE,
+        "aiDmerStatus": EMPTY_STATUS,
+        "aiIsDuplicate": True,
+        "notes": "Duplicate of DMER file DMER-0001 - FAKE.pdf.",
+    }
+
+
+@pytest.mark.parametrize("name", [None, "", "   "])
+def test_a_duplicate_note_never_carries_the_dmer_id(name):
+    # Rows queued before the file name was carried, or a DMER without one:
+    # just "Duplicate" -- the retained DMER's id is never sent.
     body = _sent_body(
         "UPDATE_OUTCOME",
         {
@@ -147,13 +175,11 @@ def test_a_duplicate_sends_only_the_duplicate_flag_and_note():
             "outcome_code": "CP",
             "is_duplicate": True,
             "duplicate_of_document_guid": "other-guid",
+            "duplicate_of_document_name": name,
         },
     )
-    assert body == {
-        "aiProcessedStatus": PROCESSED,
-        "aiIsDuplicate": True,
-        "notes": "Duplicate of DMER other-guid.",
-    }
+    assert body["notes"] == "Duplicate"
+    assert "other-guid" not in json.dumps(body)
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -172,7 +198,7 @@ def test_an_outcome_whose_driver_link_failed_goes_to_intake_as_an_error(duplicat
         "aiProcessedStatus": ERROR,
         "aiDpsPriority": REGULAR,
         "aiQueue": INTAKE,
-        "aiDmerStatus": ADJUDICATE,
+        "aiDmerStatus": EMPTY_STATUS,
         "notes": (
             "Unable to AI process due to error: the driver could not be linked "
             "to the DMER (Mercury write POST rejected: Driver not found). "
@@ -224,6 +250,9 @@ def test_a_mark_duplicate_row_queued_before_is_sent_as_a_duplicate():
     )
     assert body == {
         "aiProcessedStatus": PROCESSED,
+        "aiDpsPriority": REGULAR,
+        "aiQueue": INTAKE,
+        "aiDmerStatus": EMPTY_STATUS,
         "aiIsDuplicate": True,
         "notes": "Duplicate",
     }

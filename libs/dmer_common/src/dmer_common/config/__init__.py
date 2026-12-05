@@ -152,6 +152,9 @@ class MercuryDriverSettings:
     and the Decision Gateway's re-count -- are those whose ``document_type`` is
     in ``counted_document_types`` (default DMER) and whose ``document_status``
     is in ``waiting_document_statuses`` (default Uploaded).
+    ``date_timezone`` is the IANA zone a document's ``uploadedDate`` is read in
+    when it carries no offset -- the same setting as ``GET dmers``'
+    ``receivedDate`` (``MERCURY_RECEIVED_DATE_TIMEZONE``).
     ``api_key`` is shared with the batch API and must never be logged.
     """
 
@@ -159,6 +162,7 @@ class MercuryDriverSettings:
     api_key: str
     counted_document_types: frozenset[str]
     waiting_document_statuses: frozenset[str]
+    date_timezone: str = "America/Vancouver"
 
 
 @dataclass(frozen=True)
@@ -199,4 +203,5 @@ def mercury_driver_settings() -> MercuryDriverSettings:
         waiting_document_statuses=_csv(
             get("MERCURY_WAITING_DOCUMENT_STATUSES", "Uploaded")
         ),
+        date_timezone=get("MERCURY_RECEIVED_DATE_TIMEZONE") or "America/Vancouver",
     )

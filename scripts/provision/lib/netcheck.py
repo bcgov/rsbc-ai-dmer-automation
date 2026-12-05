@@ -69,6 +69,8 @@ def main(argv: list[str]) -> int:
         if command == "tls":
             port = int(argv[2]) if len(argv) > 2 else 443
             context = ssl.create_default_context()
+            # Never negotiate TLS 1.0/1.1, whatever the local OpenSSL allows.
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             with (
                 socket.create_connection((host, port), timeout=TIMEOUT_SECONDS) as raw,
                 context.wrap_socket(raw, server_hostname=host),

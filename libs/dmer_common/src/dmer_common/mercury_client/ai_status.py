@@ -12,12 +12,16 @@ The integers are Mercury (Dynamics) option-set values. What each case sends
 (confirmed with Mercury, 2026-11-20):
 
 - an AI outcome: ``Proccessed``, and the priority, queue and status
-  :data:`OUTCOME_ROUTING` gives the outcome; ``notes`` is the comment;
-- a duplicate: ``Proccessed``, ``aiIsDuplicate`` true and a "Duplicate"
-  note -- nothing else;
+  :data:`OUTCOME_ROUTING` gives the outcome; ``notes`` is the comment. ``IN``
+  has no DMER status: ``aiDmerStatus`` is sent as ``-1``, Mercury's "empty"
+  (2026-12-04; leaving the field out made Mercury TEST answer HTTP 500);
+- a duplicate: ``Proccessed``, ``aiIsDuplicate`` true, routed like ``IN``
+  (Regular, Team - Intake, ``aiDmerStatus`` -1) and a "Duplicate" note
+  (2026-12-04; a body without ``aiDmerStatus`` made Mercury TEST answer
+  HTTP 500);
 - a processing error (any fallback: the pipeline could not decide): ``Error``,
-  routed to Intake as ``IN`` (Regular, Team - Intake, Adjudicate); ``notes``
-  carries "Unable to AI process due to error" and the details;
+  routed to Intake as ``IN`` (Regular, Team - Intake, ``aiDmerStatus`` -1);
+  ``notes`` carries "Unable to AI process due to error" and the details;
 - an outcome whose driver link (``add_driver``) failed: the same processing
   error, for Intake to review by hand; ``notes`` says the driver could not be
   linked, with Mercury's error, then the AI's own comment;
@@ -47,6 +51,7 @@ class AiProcessedStatus(IntEnum):
 
 
 class AiDmerStatus(IntEnum):
+    EMPTY = -1  # no DMER status (IN and processing errors): Intake sets it
     ADJUDICATE = 100000000
     REJECT = 100000001
     CLEAN_PASS = 100000002
@@ -80,7 +85,9 @@ class Routing:
 
 OUTCOME_ROUTING: Final[dict[str, Routing]] = {
     "CP": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.MANUAL_PASS),
-    "IN": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.ADJUDICATE),
+    # IN (and every processing error, sent as IN): no DMER status -- Intake
+    # sets it after review.
+    "IN": Routing(AiDpsPriority.REGULAR, AiQueue.TEAM_INTAKE, AiDmerStatus.EMPTY),
     "PR": Routing(
         AiDpsPriority.REGULAR, AiQueue.TEAM_ADJUDICATORS, AiDmerStatus.ADJUDICATE
     ),
@@ -101,6 +108,8 @@ OUTCOME_ROUTING: Final[dict[str, Routing]] = {
 
 # A processing error goes to Intake as IN.
 ERROR_OUTCOME: Final = "IN"
+# A duplicate carries IN's routing (priority, queue, -1 status) with its flag.
+DUPLICATE_ROUTED_AS: Final = "IN"
 DUPLICATE_NOTE: Final = "Duplicate"
 # Same wording as the pipeline's fallback comment (I-1).
 PROCESSING_ERROR_NOTE: Final = "Unable to AI process due to error"
@@ -116,7 +125,7 @@ def ai_status_request(
     notes: str | None,
     processing_error: bool = False,
     is_duplicate: bool = False,
-    duplicate_of_document_guid: str | None = None,
+    duplicate_of_document_name: str | None = None,
     driver_link_error: str | None = None,
     case_error: str | None = None,
     form_driver_note: str | None = None,
@@ -125,8 +134,10 @@ def ai_status_request(
     is in the path, :data:`AI_STATUS_PATH`).
 
     *processing_error*: the pipeline could not decide (a fallback); the DMER
-    goes to Intake as IN with status Error. *is_duplicate*: only the
-    duplicate flag and note are sent. *driver_link_error*: linking the
+    goes to Intake as IN with status Error. *is_duplicate*: the duplicate
+    flag and note, routed like IN (Regular, Team - Intake, status -1); the
+    note names the retained DMER by *duplicate_of_document_name* (its file
+    name), or is just "Duplicate." without one -- never the DMER id. *driver_link_error*: linking the
     driver failed -- sent as a processing error whatever the outcome (or
     duplicate), so Intake reviews it; *form_driver_note* (the driver's
     details as read from the form, :func:`dmer_common.form_driver.form_driver_note`)
@@ -152,12 +163,19 @@ def ai_status_request(
         notes = f"{detail} {notes}".strip() if notes else detail
     elif is_duplicate:
         note = DUPLICATE_NOTE
-        if duplicate_of_document_guid:
-            note = f"{DUPLICATE_NOTE} of DMER {duplicate_of_document_guid}."
+        name = (duplicate_of_document_name or "").strip()
+        if name:
+            # The retained DMER's file name, never its id.
+            note = f"{DUPLICATE_NOTE} of DMER file {name}."
         if case_note:
             note = f"{note} {case_note}"
+        # Routed like IN: Regular, Team - Intake, no DMER status (-1).
+        routing = OUTCOME_ROUTING[DUPLICATE_ROUTED_AS]
         return {
             "aiProcessedStatus": int(AiProcessedStatus.PROCESSED),
+            "aiDpsPriority": int(routing.priority),
+            "aiQueue": int(routing.queue),
+            "aiDmerStatus": int(routing.status),
             "aiIsDuplicate": True,
             "notes": note,
         }

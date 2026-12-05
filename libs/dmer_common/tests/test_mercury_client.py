@@ -11,7 +11,9 @@ from __future__ import annotations
 import io
 import json
 import logging
+from datetime import datetime
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import pytest
 from dmer_common import mercury_client as client_module
@@ -439,7 +441,7 @@ PIPELINE_DRIVER = {
             "document_name": "DMER-0001-TEST",
             "document_type": "DMER",
             "document_status": "Uploaded",
-            "uploaded_date": "2024-10-03T07:11:00Z",
+            "uploaded_date": "2024-10-03T07:11:00+00:00",
             "dps_date": "2024-10-04T07:11:00Z",
             "document_url": None,
         },
@@ -448,7 +450,7 @@ PIPELINE_DRIVER = {
             "document_name": "DMER-0002-TEST",
             "document_type": "DMER",
             "document_status": "Uploaded",
-            "uploaded_date": "2024-10-04T08:12:00Z",
+            "uploaded_date": "2024-10-04T08:12:00+00:00",
             "dps_date": None,
             "document_url": None,
         },
@@ -504,6 +506,33 @@ def test_driver_lookup_reads_the_camel_case_driver_shape_too():
     assert document["document_name"] == "DMER.PDF"
     assert document["document_status"] == "Uploaded"
     assert driver["case"] is None
+
+
+_PACIFIC_0717 = datetime(
+    2026, 12, 3, 7, 17, 45, tzinfo=ZoneInfo("America/Vancouver")
+).isoformat()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Mercury's usual "MM/DD/YYYY HH:MM:SS", no zone: read as Pacific
+        # (the offset comes from the tz database, so it isn't hard-coded)
+        ("12/03/2026 07:17:45", _PACIFIC_0717),
+        ("2026-12-03T15:17:45Z", "2026-12-03T15:17:45+00:00"),
+        ("2026-12-03T07:17:45", _PACIFIC_0717),
+        ("", None),
+        ("not a date", None),
+    ],
+)
+def test_driver_lookup_reads_the_upload_date_with_an_offset(raw, expected):
+    camel_driver = {
+        "driverId": "D1",
+        "documents": [{"documentRecordId": "g1", "uploadedDate": raw}],
+    }
+    client, _ = _driver_client(200, camel_driver)
+    (driver,) = client.get_driver_by_licence(LICENCE)
+    assert driver["active_documents"][0]["uploaded_date"] == expected
 
 
 @pytest.mark.parametrize(
@@ -574,7 +603,9 @@ def test_driver_settings_from_environment(monkeypatch):
     monkeypatch.setenv("MERCURY_API_KEY", SECRET_KEY)
     monkeypatch.setenv("MERCURY_COUNTED_DOCUMENT_TYPES", "DMER, Test Report")
     monkeypatch.delenv("MERCURY_WAITING_DOCUMENT_STATUSES", raising=False)
+    monkeypatch.delenv("MERCURY_RECEIVED_DATE_TIMEZONE", raising=False)
     settings = mercury_driver_settings()
     assert settings.base_url == "https://m.example.com/drivers"
     assert settings.counted_document_types == {"dmer", "test report"}
     assert settings.waiting_document_statuses == {"uploaded"}
+    assert settings.date_timezone == "America/Vancouver"
