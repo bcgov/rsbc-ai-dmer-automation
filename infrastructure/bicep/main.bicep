@@ -174,6 +174,14 @@ param diProcessorImage string = ''
 @minValue(0)
 param diProcessorMinReplicas int = environment == 'prod' ? 1 : 0
 
+@description('Maximum di-processor replicas (each extracts one DMER at a time). With diProcessorOcrConcurrency it sets how many Document Intelligence calls run at once: keep replicas x OCR concurrency / ~2 s per tile call under the account\'s analyze limit (S0: 15/s). Default 10, as before.')
+@minValue(1)
+param diProcessorMaxReplicas int = 10
+
+@description('OCR tiles each di-processor replica analyzes at once (OCR_CONCURRENCY; each DMER is ~110-135 tile calls of ~2 s). 0 (default) leaves the variable unset, so the code\'s default (8) applies.')
+@minValue(0)
+param diProcessorOcrConcurrency int = 0
+
 @description('Optional container registry login server for image pull via the di-processor Managed Identity (e.g. myacr.azurecr.io). Empty = public image / no registry auth.')
 param containerRegistryServer string = ''
 
@@ -263,7 +271,8 @@ var diProcessorEnvironmentVariables = concat(
     { name: 'AZURE_OPENAI_DEPLOYMENT', value: openAiDeployment }
     { name: 'AZURE_OPENAI_API_VERSION', value: openAiApiVersion }
   ],
-  empty(llmPromptVersion) ? [] : [{ name: 'LLM_PROMPT_VERSION', value: llmPromptVersion }]
+  empty(llmPromptVersion) ? [] : [{ name: 'LLM_PROMPT_VERSION', value: llmPromptVersion }],
+  diProcessorOcrConcurrency == 0 ? [] : [{ name: 'OCR_CONCURRENCY', value: string(diProcessorOcrConcurrency) }]
 )
 
 // ---------------------------------------------------------------------------
@@ -448,6 +457,7 @@ module diProcessorContainerApp 'modules/compute/container-app.bicep' = if (deplo
     // di-processor consumes dmer-raw (migrated from raw-dmer-queue).
     scaleQueueName: 'dmer-raw'
     minReplicas: diProcessorMinReplicas
+    maxReplicas: diProcessorMaxReplicas
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
     environmentVariables: diProcessorEnvironmentVariables
     openAiApiKeySecretUri: openAiApiKeySecretUri
