@@ -37,6 +37,9 @@ param skuName string = 'Standard_LRS'
 @description('Resource IDs granted storage firewall "resource instance rule" trusted access (e.g. the Document Intelligence account). Required for DI custom model training against this account — see module header.')
 param trustedResourceIds array = []
 
+@description('Keep Microsoft Defender for Storage\'s sensitive-data scanner (Microsoft.Security/datascanners/StorageDataScanner) in the resource instance rules. Defender adds that rule itself when the subscription has Sensitive Data Discovery on; resourceAccessRules is written as a whole list, so without this a redeploy would remove it. False (default) adds nothing.')
+param trustDefenderDataScanner bool = false
+
 @description('Resource ID of the existing subnet (platform-provided) the private endpoint NIC is placed in.')
 param privateEndpointSubnetId string
 
@@ -89,7 +92,12 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
       ]
       ipRules: []
       resourceAccessRules: [
-        for resourceId in trustedResourceIds: {
+        for resourceId in concat(
+          trustedResourceIds,
+          trustDefenderDataScanner
+            ? [subscriptionResourceId('Microsoft.Security/datascanners', 'StorageDataScanner')]
+            : []
+        ): {
           tenantId: subscription().tenantId
           resourceId: resourceId
         }

@@ -43,6 +43,7 @@ param virtualNetworkSubnetIds = [
 param trustedResourceIds = [
   ids.documentIntelligenceId
 ]
+param trustDefenderDataScanner = env.defenderForStorage.dataScannerAccess
 
 param costCenter = env.tags.costCenter
 param owner = env.tags.owner

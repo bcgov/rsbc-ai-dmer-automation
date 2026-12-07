@@ -58,6 +58,9 @@ param virtualNetworkSubnetIds array = []
 @description('Resource IDs trusted through the storage firewall (resource instance rules), e.g. the environment\'s Document Intelligence account.')
 param trustedResourceIds array = []
 
+@description('Keep Microsoft Defender for Storage\'s sensitive-data scanner in the resource instance rules (environment.json defenderForStorage.dataScannerAccess); see modules/storage/storage-account.bicep. False (default) adds nothing.')
+param trustDefenderDataScanner bool = false
+
 @description('Blob and container soft-delete retention in days (rsbcstorage: 7).')
 param softDeleteDays int = 7
 
@@ -99,6 +102,7 @@ module account 'modules/storage/storage-account.bicep' = {
     tags: tags
     skuName: skuName
     trustedResourceIds: trustedResourceIds
+    trustDefenderDataScanner: trustDefenderDataScanner
     privateEndpointSubnetId: privateEndpointSubnetId
     privateEndpointName: resourceName('pe-st', 'runtime', environment, instance)
     additionalPrivateEndpointGroups: [

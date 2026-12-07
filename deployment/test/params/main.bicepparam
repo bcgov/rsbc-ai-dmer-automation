@@ -46,6 +46,7 @@ param documentIntelligenceSku = env.documentIntelligence.sku
 param disableLocalAuthDocumentIntelligence = env.documentIntelligence.disableLocalAuth
 param storageSkuName = env.storage.sku
 param storageBlobSoftDeleteDays = env.storage.blobSoftDeleteDays
+param storageTrustDefenderDataScanner = env.defenderForStorage.dataScannerAccess
 param blobContainerNames = env.storage.containers
 param allowSharedKeyAccess = false
 param storageVirtualNetworkSubnetIds = [

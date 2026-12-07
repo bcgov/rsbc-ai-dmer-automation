@@ -49,6 +49,10 @@
     "sku": "Standard_LRS",
     "softDeleteDays": 7
   },
+  "defenderForStorage": {
+    "_about": "Microsoft Defender for Storage with Sensitive Data Discovery is on in the PROD subscription: Defender adds its scanner (Microsoft.Security/datascanners/StorageDataScanner) to each storage account's resource instance rules. true keeps that rule in the templates, so a redeploy doesn't remove Defender's access. Set it true wherever the subscription has Sensitive Data Discovery on.",
+    "dataScannerAccess": false
+  },
   "serviceBus": {
     "sku": "Premium"
   },

@@ -84,6 +84,9 @@ param storageVirtualNetworkSubnetIds array = []
 @description('Blob soft-delete retention in days on the data storage account; 0 (default, as DEV) leaves it off.')
 param storageBlobSoftDeleteDays int = 0
 
+@description('Keep Microsoft Defender for Storage\'s sensitive-data scanner in the data storage account\'s resource instance rules (environment.json defenderForStorage.dataScannerAccess). Needed where the subscription has Sensitive Data Discovery on (PROD), or a redeploy removes Defender\'s access. False (default) adds nothing.')
+param storageTrustDefenderDataScanner bool = false
+
 @description('Blob containers to create on the storage account.')
 param blobContainerNames array = [
   'raw'
@@ -315,6 +318,7 @@ module storage 'modules/storage/storage-account.bicep' = {
     trustedResourceIds: [
       documentIntelligence.outputs.id
     ]
+    trustDefenderDataScanner: storageTrustDefenderDataScanner
     privateEndpointSubnetId: privateEndpointSubnetId
     privateDnsZoneResourceIdBlob: privateDnsZoneIdBlob
     privateEndpointName: resourceName('pe-st', 'shared', environment, instance)
