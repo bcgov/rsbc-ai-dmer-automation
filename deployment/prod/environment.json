@@ -71,22 +71,25 @@
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
     "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.15",
-    "diProcessorMinReplicas": 0
+    "diProcessorMinReplicas": 0,
+    "_throughput": "Throughput is capped by Document Intelligence's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls of ~2 s, so DI calls/s ~ maxReplicas x ocrConcurrency / 2. PROD 10 x 2 ~ 10/s (about 185 DMERs/hour). ocrConcurrency 0 = the code default (8).",
+    "diProcessorMaxReplicas": 10,
+    "diProcessorOcrConcurrency": 2
   },
   "openAi": {
     "deployment": "gpt-5.1",
     "apiVersion": "2024-12-01-preview"
   },
   "mercury": {
-    "pageSize": "10",
-    "dailyPollLimit": 1000,
+    "pageSize": "100",
+    "dailyPollLimit": 1500,
     "queue": "BOTH"
   },
   "functionApps": {
     "publicNetworkAccess": "Disabled",
     "basicPublishingCredentialsEnabled": false,
     "pythonVersion": "3.12",
-    "pollSchedule": "0 */2 * * * *",
+    "pollSchedule": "0 */5 * * * *",
     "maximumInstanceCount": {
       "intake": 100,
       "workflow": 10,
