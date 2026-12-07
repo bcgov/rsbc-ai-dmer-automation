@@ -40,7 +40,7 @@ param principalType string = 'ServicePrincipal'
 @minLength(1)
 param roleDefinitionId string
 
-resource serviceBusNamespace 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' existing = {
+resource serviceBusNamespace 'Microsoft.ServiceBus/namespaces@2024-01-01' existing = {
   name: serviceBusNamespaceName
 }
 

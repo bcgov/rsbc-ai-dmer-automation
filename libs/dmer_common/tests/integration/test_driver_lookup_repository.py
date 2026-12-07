@@ -16,6 +16,8 @@ import pytest
 from dmer_common.db.driver_lookup import (
     DRIVER_NOT_FOUND,
     LICENCE_LOOKUP,
+    LICENCE_MISMATCH,
+    LICENCE_NOT_VERIFIED,
     MERCURY_SUPPLIED,
     DriverLookupBusyError,
     DriverLookupNotReadyError,
@@ -23,6 +25,7 @@ from dmer_common.db.driver_lookup import (
     MercuryDriver,
     driver_lookup_session,
 )
+from dmer_common.form_driver import FormDriver
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
@@ -234,7 +237,14 @@ def test_manual_review_routes_the_document_and_replays_its_reason():
             async with driver_lookup_session(engine, doc_id) as repository:
                 attempt = await repository.start_or_resume(now=datetime.now(UTC))
                 await repository.manual_review(
-                    attempt.run_id, reason=DRIVER_NOT_FOUND, now=datetime.now(UTC)
+                    attempt.run_id,
+                    reason=DRIVER_NOT_FOUND,
+                    now=datetime.now(UTC),
+                    # the form's names; its licence unreadable in combined.json,
+                    # so the page's licence read stands in
+                    form_driver=FormDriver(first_name="Jo", last_name="Doe"),
+                    looked_up_licence=LICENCE,
+                    looked_up_by=LICENCE_LOOKUP,
                 )
             async with driver_lookup_session(engine, doc_id) as repository:
                 replay = await repository.start_or_resume(now=datetime.now(UTC))
@@ -257,7 +267,7 @@ def test_manual_review_routes_the_document_and_replays_its_reason():
                     0,
                 )
                 # I-12/I-22: it reaches Intake as IN, with the reason and the
-                # licence read, through the outbox -- no decision row, no driver.
+                # driver's details from the form, through the outbox -- no decision row, no driver.
                 operation, key, payload, guid = await _one(
                     conn,
                     "SELECT o.operation::text, o.idempotency_key, o.payload, "
@@ -273,13 +283,111 @@ def test_manual_review_routes_the_document_and_replays_its_reason():
                     "outcome_code": "IN",
                     "decided_by": "FALLBACK",
                     "comment": (
-                        "AI could not process. The driver's file could not be "
-                        "found or mapped in Mercury. Mercury has no driver with "
-                        f"the page's licence. Licence read from the DMER: {LICENCE}."
+                        "Unable to AI process due to error. The driver's file could not be "
+                        "found or mapped in Mercury. Mercury's driver lookup found "
+                        f"no driver for licence {LICENCE}, the licence read from "
+                        "the DMER form. Driver details as read from the DMER "
+                        f"form: licence {LICENCE}, first name Jo, surname Doe."
                     ),
                 }
                 assert await _one(conn, "SELECT count(*) FROM dmer_decision") == (0,)
                 assert await _one(conn, "SELECT count(*) FROM driver") == (0,)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "licence_read,reason,detail",
+    [
+        (
+            "07654321",
+            LICENCE_MISMATCH,
+            (
+                "The licence number on the DMER form (07654321) does not match the "
+                f"licence of the driver this DMER is linked to in Mercury ({LICENCE})."
+            ),
+        ),
+        (
+            None,
+            LICENCE_NOT_VERIFIED,
+            (
+                "The licence number on the DMER form could not be read, so it could "
+                "not be checked against the licence of the driver this DMER is "
+                f"linked to in Mercury ({LICENCE})."
+            ),
+        ),
+    ],
+)
+def test_a_licence_check_failure_routes_counts_into_the_batch_and_replays(
+    licence_read, reason, detail
+):
+    """Mercury's driver isn't confirmed by the page: the DMER goes to Intake as
+    an error, but is attached to that driver and counted into its open batch
+    (finished), so the driver's other DMERs are decided without it."""
+
+    async def run():
+        async with database(supplied_driver=True, licence_read=licence_read) as (
+            engine,
+            doc_id,
+        ):
+            async with driver_lookup_session(engine, doc_id) as repository:
+                attempt = await repository.start_or_resume(now=datetime.now(UTC))
+                key, evaluation = await repository.licence_check_failed(
+                    attempt.run_id,
+                    reason=reason,
+                    mercury_driver=MERCURY,
+                    expected_document_count=2,
+                    form_licence=licence_read,
+                    form_driver=FormDriver(first_name="Jo", last_name="Doe"),
+                    now=datetime.now(UTC),
+                )
+            assert key == attempt.driver_key  # Mercury's driver, not a new one
+            async with driver_lookup_session(engine, doc_id) as repository:
+                replay = await repository.start_or_resume(now=datetime.now(UTC))
+            assert replay.completed.driver_key == key
+            assert replay.completed.manual_review_reason == reason
+            async with engine.connect() as conn:
+                assert await _one(
+                    conn,
+                    "SELECT pipeline_status::text, driver_key::text, "
+                    "driver_resolved_by, licence_mismatch FROM dmer_document",
+                ) == (
+                    "MANUAL_REVIEW",
+                    key,
+                    MERCURY_SUPPLIED,
+                    reason == LICENCE_MISMATCH,
+                )
+                assert await _one(
+                    conn, "SELECT status::text, error_code FROM dmer_stage_run"
+                ) == ("FAILED", reason)
+                assert await _one(
+                    conn,
+                    "SELECT stage::text, failure_category::text, reason_code "
+                    "FROM processing_error",
+                ) == ("DRIVER_LOOKUP", "PERMANENT_BUSINESS", reason)
+                # Counted into the driver's open batch: finished for the gateway.
+                assert await _one(
+                    conn,
+                    "SELECT id::text, open, expected_document_count, "
+                    "completed_document_count FROM driver_evaluation",
+                ) == (evaluation, True, 2, 1)
+                assert await _one(
+                    conn,
+                    "SELECT driver_evaluation_id::text, document_id::text "
+                    "FROM driver_evaluation_document",
+                ) == (evaluation, doc_id)
+                operation, payload = await _one(
+                    conn, "SELECT operation::text, payload FROM mercury_outbox"
+                )
+                assert operation == "UPDATE_OUTCOME"
+                assert payload["outcome_code"] == "IN"
+                assert payload["decided_by"] == "FALLBACK"
+                assert payload["comment"] == (
+                    f"Unable to AI process due to error. {detail} "
+                    "Driver details as read from the DMER form: first name Jo, "
+                    "surname Doe."
+                )
+                assert await _one(conn, "SELECT count(*) FROM dmer_decision") == (0,)
 
     asyncio.run(run())
 

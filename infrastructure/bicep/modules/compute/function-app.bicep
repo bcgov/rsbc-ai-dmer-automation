@@ -95,6 +95,9 @@ param appSettings object
 ])
 param publicNetworkAccess string = 'Disabled'
 
+@description('Basic-auth (FTP and SCM) publishing credentials. true leaves them allowed (DEV, unchanged); false turns them off (TEST/PROD) -- deployments then use Microsoft Entra ID.')
+param basicPublishingCredentialsEnabled bool = true
+
 @description('Extra tags applied only to the Function App site, merged on top of `tags` — not the hosting plan. Use this for the "hidden-link: /app-insights-resource-id" tag Azure\'s own tooling manages: an explicit `tags` on the site resource REPLACES the whole tag set rather than merging with it, so omitting that tag here would silently delete the Portal\'s Application Insights association on the next deployment.')
 param siteExtraTags object = {}
 
@@ -178,6 +181,22 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
         }
       ]
     }
+  }
+}
+
+resource ftpPublishing 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: functionApp
+  name: 'ftp'
+  properties: {
+    allow: basicPublishingCredentialsEnabled
+  }
+}
+
+resource scmPublishing 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: functionApp
+  name: 'scm'
+  properties: {
+    allow: basicPublishingCredentialsEnabled
   }
 }
 

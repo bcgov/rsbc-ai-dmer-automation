@@ -27,7 +27,7 @@ _MIGRATIONS = Path(__file__).resolve().parents[4] / "database/migrations"
 _SCHEMA = sorted(_MIGRATIONS.glob("V*.sql"), key=lambda path: int(path.name[1:5]))
 LICENCE = "01234567"
 TYPES = frozenset({"dmer"})
-STATUSES = frozenset({"rejected"})
+STATUSES = frozenset({"uploaded"})
 
 
 def _mercury(waiting: int):
@@ -61,10 +61,11 @@ async def _add_document(conn, driver_key, evaluation_id, *, day, outcome, hash_)
     doc = str(
         await _scalar(
             conn,
-            "INSERT INTO dmer_document (document_guid, pipeline_status, current_stage, "
-            "received_date, driver_key, driver_resolved_by) VALUES (gen_random_uuid(), "
-            "'AWAITING_DRIVER_COMPLETION', 'DECISION', :r, :k, 'LICENCE_LOOKUP') "
-            "RETURNING id",
+            "INSERT INTO dmer_document (document_guid, document_name, pipeline_status, "
+            "current_stage, received_date, driver_key, driver_resolved_by) VALUES "
+            "(gen_random_uuid(), :n, 'AWAITING_DRIVER_COMPLETION', 'DECISION', :r, :k, "
+            "'LICENCE_LOOKUP') RETURNING id",
+            n=f"DMER-FAKE-{day}.pdf",
             r=datetime(2026, 10, day, tzinfo=UTC),
             k=driver_key,
         )
@@ -150,7 +151,7 @@ def _evaluate(engine, driver_key, mercury):
         driver_key,
         mercury_lookup=mercury,
         counted_types=TYPES,
-        uncounted_statuses=STATUSES,
+        waiting_statuses=STATUSES,
     )
 
 
@@ -183,6 +184,56 @@ def test_waits_while_mercury_holds_more_dmers():
             # refreshed from Mercury, check time recorded, nothing decided
             assert (status, expected, decisions) == ("WAITING", 3, 0)
             assert checked is not None
+
+    asyncio.run(run())
+
+
+def test_a_dmer_decided_in_an_earlier_batch_is_not_waited_for():
+    # A re-fax: the driver's first DMER was decided and its outcome posted, but
+    # Mercury still shows it Uploaded (no one has reviewed it yet). The new
+    # batch holds only the re-fax; it must not wait for the first DMER (I-10).
+    async def run():
+        async with database(documents=(("CP", "h1"),)) as (engine, key, _, docs):
+            async with engine.begin() as conn:
+                earlier_doc, earlier_guid = (
+                    await conn.execute(
+                        text(
+                            "INSERT INTO dmer_document (document_guid, "
+                            "pipeline_status, current_stage, driver_key) VALUES "
+                            "(gen_random_uuid(), 'COMPLETED', 'POST', :k) "
+                            "RETURNING id, document_guid"
+                        ),
+                        {"k": key},
+                    )
+                ).one()
+                await conn.execute(
+                    text(
+                        "INSERT INTO mercury_outbox (document_id, operation, "
+                        "payload, idempotency_key, status) VALUES (:d, "
+                        "'UPDATE_OUTCOME', '{}'::jsonb, :i, 'SENT')"
+                    ),
+                    {"d": earlier_doc, "i": f"{earlier_doc}:UPDATE_OUTCOME"},
+                )
+                new_guid = await _scalar(
+                    conn,
+                    "SELECT document_guid FROM dmer_document WHERE id = :d",
+                    d=docs[0],
+                )
+
+            def mercury(_licence):
+                uploaded = {"document_type": "DMER", "document_status": "Uploaded"}
+                return [
+                    {
+                        "active_documents": [
+                            {**uploaded, "document_guid": str(earlier_guid).upper()},
+                            {**uploaded, "document_guid": str(new_guid)},
+                        ]
+                    }
+                ]
+
+            result = await _evaluate(engine, key, mercury)
+            assert result.result is Result.DECIDED
+            assert (result.expected, result.decided_count) == (1, 1)
 
     asyncio.run(run())
 
@@ -252,12 +303,7 @@ def test_decides_when_complete_and_writes_one_decision_per_document():
                 ).all()
             ops = {d: sorted(op for doc, op in outbox if doc == d) for d in docs}
             assert ops[newer] == ["CREATE_CASE", "MAP_DRIVER", "UPDATE_OUTCOME"]
-            assert ops[older] == [
-                "CREATE_CASE",
-                "MAP_DRIVER",
-                "MARK_DUPLICATE",
-                "UPDATE_OUTCOME",
-            ]
+            assert ops[older] == ["CREATE_CASE", "MAP_DRIVER", "UPDATE_OUTCOME"]
 
     asyncio.run(run())
 
@@ -289,7 +335,7 @@ def test_a_late_signal_for_a_decided_batch_changes_nothing():
             async with engine.connect() as conn:
                 assert await _scalar(conn, "SELECT count(*) FROM dmer_decision") == 2
                 # and queues nothing more for Mercury
-                assert await _scalar(conn, "SELECT count(*) FROM mercury_outbox") == 7
+                assert await _scalar(conn, "SELECT count(*) FROM mercury_outbox") == 6
 
     asyncio.run(run())
 
@@ -354,7 +400,7 @@ def test_waiting_then_decided_on_the_next_signal():
     asyncio.run(run())
 
 
-def test_differing_documents_all_go_to_intake():
+def test_differing_documents_with_different_outcomes_are_each_processed():
     async def run():
         async with database(documents=(("CP", "h1"), ("PU", "h2"))) as (
             engine,
@@ -364,12 +410,92 @@ def test_differing_documents_all_go_to_intake():
         ):
             await _evaluate(engine, driver_key, _mercury(waiting=2))
             async with engine.connect() as conn:
-                outcomes = (
-                    (await conn.execute(text("SELECT outcome_code FROM dmer_decision")))
-                    .scalars()
-                    .all()
+                rows = (
+                    await conn.execute(
+                        text("SELECT outcome_code, is_duplicate FROM dmer_decision")
+                    )
+                ).all()
+            assert sorted((r.outcome_code, r.is_duplicate) for r in rows) == [
+                ("CP", False),
+                ("PU", False),
+            ]
+
+    asyncio.run(run())
+
+
+def test_mercury_upload_dates_decide_which_copy_is_processed():
+    # Two copies of one DMER (same hash), not a clean pass. The first was
+    # received earlier, but Mercury says it was uploaded later: it is the one
+    # processed, and the other is rejected as its duplicate.
+    async def run():
+        async with database(documents=(("PU", "h1"), ("PU", "h1"))) as (
+            engine,
+            driver_key,
+            _,
+            docs,
+        ):
+            first, second = docs
+            async with engine.connect() as conn:
+                guids = {
+                    d: str(
+                        await _scalar(
+                            conn,
+                            "SELECT document_guid FROM dmer_document WHERE id = :d",
+                            d=d,
+                        )
+                    )
+                    for d in docs
+                }
+            uploaded = {
+                first: "2026-11-02T10:00:00+00:00",
+                second: "2026-11-01T10:00:00+00:00",
+            }
+
+            def lookup(_licence):
+                return [
+                    {
+                        "active_documents": [
+                            {
+                                "document_type": "DMER",
+                                "document_status": "Uploaded",
+                                "document_guid": guids[d].upper(),
+                                "uploaded_date": uploaded[d],
+                            }
+                            for d in docs
+                        ]
+                    }
+                ]
+
+            result = await _evaluate(engine, driver_key, lookup)
+            assert result.result is Result.DECIDED
+            async with engine.connect() as conn:
+                rows = {
+                    str(r.document_id): r
+                    for r in (
+                        await conn.execute(
+                            text(
+                                "SELECT document_id, outcome_code, is_duplicate, "
+                                "duplicate_of_document_id, decision_reason "
+                                "FROM dmer_decision"
+                            )
+                        )
+                    ).all()
+                }
+                rejected_payload = await _scalar(
+                    conn,
+                    "SELECT payload FROM mercury_outbox WHERE document_id = :d "
+                    "AND operation = 'UPDATE_OUTCOME'",
+                    d=second,
                 )
-            assert sorted(outcomes) == ["IN", "IN"]
+            assert (rows[first].outcome_code, rows[first].is_duplicate) == ("PU", False)
+            assert rows[first].decision_reason["uploaded_date"] == uploaded[first]
+            assert rows[second].is_duplicate is True
+            assert str(rows[second].duplicate_of_document_id) == first
+            # Mercury is told the rejected copy is a duplicate of the processed one
+            assert rejected_payload["is_duplicate"] is True
+            assert rejected_payload["duplicate_of_document_guid"] == guids[first]
+            # what Mercury's note names: the retained DMER's file name
+            assert rejected_payload["duplicate_of_document_name"] == "DMER-FAKE-1.pdf"
 
     asyncio.run(run())
 
@@ -430,7 +556,7 @@ def test_final_attempt_with_mercury_still_down_goes_to_manual_review():
                 driver_key,
                 mercury_lookup=_mercury_down,
                 counted_types=TYPES,
-                uncounted_statuses=STATUSES,
+                waiting_statuses=STATUSES,
                 final_attempt=True,
             )
             assert result.result is Result.MANUAL_REVIEW
@@ -483,7 +609,7 @@ def test_a_non_final_attempt_with_mercury_down_still_waits():
                 driver_key,
                 mercury_lookup=_mercury_down,
                 counted_types=TYPES,
-                uncounted_statuses=STATUSES,
+                waiting_statuses=STATUSES,
                 final_attempt=False,
             )
             assert result.result is Result.WAITING

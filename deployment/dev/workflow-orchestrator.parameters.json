@@ -8,10 +8,10 @@
     "functionAppName": { "value": "func-rsbc-dmer-workflow-orchestrator-dev" },
     "hostingPlanName": { "value": "asp-rsbc-dmer-workflow-orchestrator-dev-001" },
     "virtualNetworkSubnetId": {
-      "value": "/subscriptions/e34c5ef8-e2f1-4a67-a94f-29cb158155c2/resourceGroups/f11861-dev-networking/providers/Microsoft.Network/virtualNetworks/f11861-dev-vwan-spoke/subnets/snet-rsbc-dmer-orchestrator-dev"
+      "value": "/subscriptions/e34c5ef8-e2f1-4a67-a94f-29cb158155c2/resourceGroups/<namespace>-dev-networking/providers/Microsoft.Network/virtualNetworks/<namespace>-dev-vwan-spoke/subnets/snet-rsbc-dmer-orchestrator-dev"
     },
     "privateEndpointSubnetId": {
-      "value": "/subscriptions/e34c5ef8-e2f1-4a67-a94f-29cb158155c2/resourceGroups/f11861-dev-networking/providers/Microsoft.Network/virtualNetworks/f11861-dev-vwan-spoke/subnets/snet-rsbc-dmer-pe-dev-001"
+      "value": "/subscriptions/e34c5ef8-e2f1-4a67-a94f-29cb158155c2/resourceGroups/<namespace>-dev-networking/providers/Microsoft.Network/virtualNetworks/<namespace>-dev-vwan-spoke/subnets/snet-rsbc-dmer-pe-dev-001"
     },
     "runtimeStorageAccountName": { "value": "rsbcstorage" },
     "runtimeStorageResourceGroupName": { "value": "rsbc-dmer-ai-optimization-rg" },
@@ -32,8 +32,11 @@
     "postgresPort": { "value": "5432" },
     "postgresDatabase": { "value": "dmer" },
     "dataStorageAccountName": { "value": "stdmerdevcac001" },
+    "mercuryAuthTokenUrl": {
+      "value": "https://rsbc-dfp-icbc-adapter-dev.apps.silver.devops.gov.bc.ca/Authentication/token"
+    },
     "mercuryDriverLicenceApiBaseUrl": {
-      "value": "https://func-mock-mercury-api-dev.azurewebsites.net/api/mercury/drivers"
+      "value": "https://rsbc-dfp-icbc-adapter-dev.apps.silver.devops.gov.bc.ca/drivers"
     },
     "azureOpenAiEndpoint": { "value": "https://test.aihub.gov.bc.ca/rsbc-dmer-ai-optimization" },
     "azureOpenAiDeployment": { "value": "gpt-5.1" },

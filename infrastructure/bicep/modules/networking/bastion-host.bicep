@@ -31,10 +31,15 @@ param vnetResourceGroupName string
 param vnetName string
 
 @description('Address prefix for AzureBastionSubnet. Azure requires at least a /26 -- see https://learn.microsoft.com/azure/bastion/configuration-settings#subnet. Must not overlap any existing subnet in the VNet.')
-@minLength(1)
-param bastionSubnetAddressPrefix string
+param bastionSubnetAddressPrefix string = ''
 
-module bastionSubnet '../networking/subnet.bicep' = {
+@description('Resource ID of an existing AzureBastionSubnet (created with its NSG by network.bicep). When set, the subnet is not created here and bastionSubnetAddressPrefix is ignored.')
+param existingBastionSubnetId string = ''
+
+@description('Native client support (tunneling), used for az network bastion ssh/tunnel and the SOCKS proxy to the database. The DEV Bastion has it on.')
+param enableTunneling bool = true
+
+module bastionSubnet '../networking/subnet.bicep' = if (empty(existingBastionSubnetId)) {
   name: '${deployment().name}-bastion-subnet'
   scope: resourceGroup(vnetResourceGroupName)
   params: {
@@ -65,12 +70,13 @@ resource bastion 'Microsoft.Network/bastionHosts@2023-11-01' = {
     name: 'Standard'
   }
   properties: {
+    enableTunneling: enableTunneling
     ipConfigurations: [
       {
         name: 'ipconfig1'
         properties: {
           subnet: {
-            id: bastionSubnet.outputs.id
+            id: empty(existingBastionSubnetId) ? bastionSubnet!.outputs.id : existingBastionSubnetId
           }
           publicIPAddress: {
             id: publicIp.id

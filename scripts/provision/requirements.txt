@@ -1,0 +1,5 @@
+# Python packages for scripts/provision (the di_model step runs
+# scripts/ci/document_intelligence_model.py). Installed by jumpbox-tools.sh.
+azure-ai-documentintelligence>=1.0.0,<2
+azure-identity>=1.17,<2
+azure-storage-blob>=12.20,<13

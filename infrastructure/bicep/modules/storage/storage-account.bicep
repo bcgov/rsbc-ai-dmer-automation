@@ -49,6 +49,18 @@ param privateEndpointName string
 @description('Whether Shared Key (account key) access is allowed. Managed Identity/RBAC (Azure AD) access is preferred; disable this once every consumer authenticates via Azure AD.')
 param allowSharedKeyAccess bool = true
 
+@description('Private endpoints for sub-resources besides blob, e.g. queue and table for a Function runtime account (Durable task hub). Named <privateEndpointName>-<group>. Empty (default): blob only.')
+param additionalPrivateEndpointGroups array = []
+
+@description('Subnets allowed through the storage firewall (service endpoint VNet rules), as on the DEV accounts. Empty (default): none.')
+param virtualNetworkSubnetIds array = []
+
+@description('Blob soft-delete retention in days; 0 (default) leaves it off.')
+param blobSoftDeleteDays int = 0
+
+@description('Container soft-delete retention in days; 0 (default) leaves it off.')
+param containerSoftDeleteDays int = 0
+
 resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: name
   location: location
@@ -69,7 +81,12 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     networkAcls: {
       defaultAction: 'Deny'
       bypass: 'AzureServices'
-      virtualNetworkRules: []
+      virtualNetworkRules: [
+        for subnetId in virtualNetworkSubnetIds: {
+          id: subnetId
+          action: 'Allow'
+        }
+      ]
       ipRules: []
       resourceAccessRules: [
         for resourceId in trustedResourceIds: {
@@ -93,6 +110,37 @@ module privateEndpoint '../networking/private-endpoint.bicep' = {
       'blob'
     ]
     privateDnsZoneResourceId: privateDnsZoneResourceIdBlob
+  }
+}
+
+module additionalPrivateEndpoints '../networking/private-endpoint.bicep' = [
+  for group in additionalPrivateEndpointGroups: {
+    name: '${deployment().name}-pe-${group}'
+    params: {
+      name: '${privateEndpointName}-${group}'
+      location: location
+      tags: tags
+      subnetId: privateEndpointSubnetId
+      targetResourceId: storageAccount.id
+      groupIds: [
+        group
+      ]
+    }
+  }
+]
+
+resource blobServices 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = if (blobSoftDeleteDays > 0 || containerSoftDeleteDays > 0) {
+  parent: storageAccount
+  name: 'default'
+  properties: {
+    deleteRetentionPolicy: {
+      enabled: blobSoftDeleteDays > 0
+      days: blobSoftDeleteDays > 0 ? blobSoftDeleteDays : null
+    }
+    containerDeleteRetentionPolicy: {
+      enabled: containerSoftDeleteDays > 0
+      days: containerSoftDeleteDays > 0 ? containerSoftDeleteDays : null
+    }
   }
 }
 

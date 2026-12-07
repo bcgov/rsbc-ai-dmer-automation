@@ -41,7 +41,7 @@
 
 targetScope = 'resourceGroup'
 
-import { buildTags } from 'modules/shared/tags.bicep'
+import { buildProvenanceTags, buildTags } from 'modules/shared/tags.bicep'
 
 @description('Target environment: dev | test | prod')
 @allowed([
@@ -80,6 +80,12 @@ param privateEndpointSubnetId string
   'Disabled'
 ])
 param publicNetworkAccess string = 'Disabled'
+
+@description('Basic-auth (FTP/SCM) publishing credentials: true (DEV, unchanged) or false (TEST/PROD).')
+param basicPublishingCredentialsEnabled bool = true
+
+@description('Git commit the deployment is made from (tag deployedFrom).')
+param deployedFrom string = ''
 
 @description('Name of the existing storage account backing AzureWebJobsStorage (Durable Functions state) and the deployment package container.')
 @minLength(1)
@@ -168,18 +174,20 @@ param triagePolicyContainer string = 'triage-policy'
 ])
 param decisionEngine string = 'rules'
 
-@description('Mercury driver-by-licence API base URL (Driver Lookup).')
+@description('Mercury drivers root, e.g. https://<mercury-host>/drivers (MERCURY_DRIVER_LICENCE_API_BASE_URL): Driver Lookup calls POST <this URL>/lookup with {"driverLicenceNumber": ...}.')
 param mercuryDriverLicenceApiBaseUrl string = ''
 
-@secure()
-@description('Bearer token for the Mercury API. Supply at deploy time, never checked into a parameters.json file.')
-param mercuryApiKey string = ''
+@description('Mercury token endpoint, e.g. https://<mercury-host>/Authentication/token (MERCURY_AUTH_TOKEN_URL). Called with ?secret=<MERCURY_API_KEY>; the bearer token it returns is reused until it expires.')
+param mercuryAuthTokenUrl string = ''
+
+@description('Name of the Key Vault secret holding the Mercury API key (MERCURY_API_KEY): exchanged at MERCURY_AUTH_TOKEN_URL for the bearer token every Mercury call carries. The app reads it as a Key Vault reference, so the key never sits in an app setting or a deployment parameter; rotate it by adding a new version of the secret.')
+param mercuryApiKeySecretName string = 'mercury-api-key'
 
 @description('Mercury document types that count toward a driver\'s evaluation (comma-separated).')
 param mercuryCountedDocumentTypes string = 'DMER'
 
-@description('Mercury document statuses that don\'t count (comma-separated).')
-param mercuryUncountedDocumentStatuses string = 'Rejected'
+@description('Mercury document statuses that mean a document is still waiting (comma-separated).')
+param mercuryWaitingDocumentStatuses string = 'Uploaded'
 
 @description('External Azure OpenAI (AI Hub) endpoint for Normalize.')
 @minLength(1)
@@ -193,7 +201,7 @@ param azureOpenAiDeployment string
 @minLength(1)
 param azureOpenAiApiVersion string
 
-@description('Name of the existing Key Vault (in this resource group) holding the Azure OpenAI API key -- resolved as a Key Vault reference by this app\'s identity.')
+@description('Name of the existing Key Vault (in this resource group) holding the Azure OpenAI and Mercury API keys -- resolved as Key Vault references by this app\'s identity.')
 @minLength(1)
 param keyVaultName string
 
@@ -215,7 +223,10 @@ param owner string = 'RSBC-DMER'
 @description('Data classification tag value — DMER content is personal/medical information (FOIPPA).')
 param dataClassification string = 'protected-b'
 
-var serviceTags = buildTags(environment, 'workflow-orchestrator', costCenter, owner, dataClassification)
+var serviceTags = union(
+  buildTags(environment, 'workflow-orchestrator', costCenter, owner, dataClassification),
+  buildProvenanceTags(deployedFrom)
+)
 var serviceBusNamespaceName = split(serviceBusNamespaceFqdn, '.')[0]
 var serviceBusDataSenderRoleId = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
 var serviceBusDataReceiverRoleId = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
@@ -268,9 +279,10 @@ var appSettings = {
   TRIAGE_POLICY_CONTAINER: triagePolicyContainer
   DECISION_ENGINE: decisionEngine
   MERCURY_DRIVER_LICENCE_API_BASE_URL: mercuryDriverLicenceApiBaseUrl
-  MERCURY_API_KEY: mercuryApiKey
+  MERCURY_AUTH_TOKEN_URL: mercuryAuthTokenUrl
+  MERCURY_API_KEY: '@Microsoft.KeyVault(VaultName=${keyVaultName};SecretName=${mercuryApiKeySecretName})'
   MERCURY_COUNTED_DOCUMENT_TYPES: mercuryCountedDocumentTypes
-  MERCURY_UNCOUNTED_DOCUMENT_STATUSES: mercuryUncountedDocumentStatuses
+  MERCURY_WAITING_DOCUMENT_STATUSES: mercuryWaitingDocumentStatuses
   AZURE_OPENAI_ENDPOINT: azureOpenAiEndpoint
   // The documented Managed Identity exception (external AI Hub key) --
   // resolved from Key Vault by this app's identity, never stored here.
@@ -293,6 +305,7 @@ module functionApp 'modules/compute/function-app.bicep' = {
     hostingPlanName: hostingPlanName
     virtualNetworkSubnetId: virtualNetworkSubnetId
     publicNetworkAccess: publicNetworkAccess
+    basicPublishingCredentialsEnabled: basicPublishingCredentialsEnabled
     storageAccountName: runtimeStorageAccountName
     storageAccountResourceGroupName: runtimeStorageResourceGroupName
     blobDeniedContainerNames: runtimeStorageDeniedContainers
@@ -411,8 +424,8 @@ resource triagePolicyBlobDataContributor 'Microsoft.Authorization/roleAssignment
 }
 
 // ---------------------------------------------------------------------------
-// 6. Key Vault RBAC -- resolves the AZURE_OPENAI_API_KEY reference. Scoped
-//    to the one secret, not the vault.
+// 6. Key Vault RBAC -- resolves the AZURE_OPENAI_API_KEY and MERCURY_API_KEY
+//    references. Scoped to each secret, not the vault.
 // ---------------------------------------------------------------------------
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
   name: keyVaultName
@@ -426,6 +439,21 @@ resource openAiKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing
 resource openAiKeySecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(openAiKeySecret.id, functionAppName, keyVaultSecretsUserRoleId)
   scope: openAiKeySecret
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
+    principalId: functionApp.outputs.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource mercuryApiKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = {
+  parent: keyVault
+  name: mercuryApiKeySecretName
+}
+
+resource mercuryApiKeySecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(mercuryApiKeySecret.id, functionAppName, keyVaultSecretsUserRoleId)
+  scope: mercuryApiKeySecret
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
     principalId: functionApp.outputs.principalId

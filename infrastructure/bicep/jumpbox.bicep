@@ -25,7 +25,7 @@
 
 targetScope = 'resourceGroup'
 
-import { buildTags } from 'modules/shared/tags.bicep'
+import { buildProvenanceTags, buildTags } from 'modules/shared/tags.bicep'
 
 @description('Target environment: dev | test | prod')
 @allowed([
@@ -55,17 +55,25 @@ param vmSize string = 'Standard_DC2s_v3'
 @minLength(1)
 param vmSubnetId string
 
-@description('Name of the resource group containing the existing platform VNet, e.g. f11861-dev-networking.')
+@description('Name of the resource group containing the existing platform VNet, e.g. <namespace>-dev-networking.')
 @minLength(1)
 param vnetResourceGroupName string
 
-@description('Name of the existing platform-provided VNet, e.g. f11861-dev-vwan-spoke.')
+@description('Name of the existing platform-provided VNet, e.g. <namespace>-dev-vwan-spoke.')
 @minLength(1)
 param vnetName string
 
 @description('Address prefix for AzureBastionSubnet (min /26) — verify it doesn\'t overlap an existing subnet first, same as any other subnet in this VNet.')
-@minLength(1)
-param bastionSubnetAddressPrefix string
+param bastionSubnetAddressPrefix string = ''
+
+@description('Resource ID of an existing AzureBastionSubnet (network.bicep creates it with its NSG in TEST/PROD). When set, bastionSubnetAddressPrefix is ignored.')
+param bastionSubnetId string = ''
+
+@description('Deploy the Bastion host. provision.sh deploys Bastion and the VM as separate steps, and Bastion can be removed between uses (scripts/provision/jumpbox-access.sh) and redeployed with this alone.')
+param deployBastion bool = true
+
+@description('Deploy the jump box VM (and its Service Bus role).')
+param deployVm bool = true
 
 @description('Local admin username for the VM — also the RDP login user.')
 @minLength(1)
@@ -73,7 +81,7 @@ param adminUsername string
 
 @secure()
 @description('Local admin password for the VM. Supply via a pipeline secret, never a parameters.json file.')
-param adminPassword string
+param adminPassword string = ''
 
 @description('Name of the existing Service Bus namespace to grant this VM\'s managed identity data-plane read access to (so sb_queue_viewer.py\'s ManagedIdentityCredential auth works).')
 @minLength(1)
@@ -98,7 +106,13 @@ param owner string = 'RSBC-DMER'
 @description('Data classification tag value.')
 param dataClassification string = 'protected-b'
 
-var serviceTags = buildTags(environment, 'jumpbox', costCenter, owner, dataClassification)
+@description('Git commit the deployment is made from (tag deployedFrom).')
+param deployedFrom string = ''
+
+var serviceTags = union(
+  buildTags(environment, 'jumpbox', costCenter, owner, dataClassification),
+  buildProvenanceTags(deployedFrom)
+)
 
 // Azure Service Bus Data Owner — lets sb_queue_viewer.py peek/receive/
 // complete/abandon/dead-letter messages via the VM's own managed identity,
@@ -114,7 +128,7 @@ var serviceBusDataOwnerRoleId = '090c5cfd-751d-490a-894a-3ce6f1109419'
 // ---------------------------------------------------------------------------
 // 1. Bastion — the only network path to the VM below.
 // ---------------------------------------------------------------------------
-module bastion 'modules/networking/bastion-host.bicep' = {
+module bastion 'modules/networking/bastion-host.bicep' = if (deployBastion) {
   name: '${deployment().name}-bastion'
   params: {
     name: bastionName
@@ -123,13 +137,14 @@ module bastion 'modules/networking/bastion-host.bicep' = {
     vnetResourceGroupName: vnetResourceGroupName
     vnetName: vnetName
     bastionSubnetAddressPrefix: bastionSubnetAddressPrefix
+    existingBastionSubnetId: bastionSubnetId
   }
 }
 
 // ---------------------------------------------------------------------------
 // 2. The jump box VM itself.
 // ---------------------------------------------------------------------------
-module jumpboxVm 'modules/compute/jumpbox-vm.bicep' = {
+module jumpboxVm 'modules/compute/jumpbox-vm.bicep' = if (deployVm) {
   name: '${deployment().name}-vm'
   params: {
     name: vmName
@@ -155,18 +170,18 @@ module jumpboxVm 'modules/compute/jumpbox-vm.bicep' = {
 //    pattern, and data-plane-role-assignment.bicep's header for why this
 //    can't be a resource declared directly in this file).
 // ---------------------------------------------------------------------------
-module serviceBusRoleAssignment 'modules/servicebus/data-plane-role-assignment.bicep' = {
+module serviceBusRoleAssignment 'modules/servicebus/data-plane-role-assignment.bicep' = if (deployVm) {
   name: '${deployment().name}-sb-role'
   scope: resourceGroup(serviceBusResourceGroupName)
   params: {
     serviceBusNamespaceName: serviceBusNamespaceName
-    principalId: jumpboxVm.outputs.principalId
+    principalId: jumpboxVm!.outputs.principalId
     roleDefinitionId: serviceBusDataOwnerRoleId
   }
 }
 
 @description('Name of the deployed VM.')
-output vmName string = jumpboxVm.outputs.name
+output vmName string = deployVm ? jumpboxVm!.outputs.name : ''
 
 @description('Name of the deployed Bastion host.')
-output bastionName string = bastion.outputs.name
+output bastionName string = deployBastion ? bastion!.outputs.name : ''

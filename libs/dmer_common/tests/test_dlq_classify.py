@@ -17,6 +17,13 @@ P, T, PR, U = (
     ("reason", "description", "category", "code"),
     [
         ("PDF_UNREADABLE", "error=PdfReadError", P, "PERMANENT_UNREADABLE_DOCUMENT"),
+        (
+            "NOT_A_DMER_FORM",
+            "has_header=false; has_signature=false",
+            P,
+            "PERMANENT_NOT_A_DMER_FORM",
+        ),
+        ("PERMANENT_NOT_A_DMER_FORM", "", P, "PERMANENT_NOT_A_DMER_FORM"),
         ("PERMANENT_DOCUMENT_GONE", "", P, "PERMANENT_DOCUMENT_GONE"),
         ("DB_WRITE_FAILED", "error=OperationalError", T, "TRANSIENT_DB_FAILURE"),
         (
@@ -102,4 +109,32 @@ def test_only_transient_and_processing_are_retriable():
     assert classify("DB_READ_FAILED", "", None).retriable
     assert classify("LLM_OUTPUT_INVALID", "", None).retriable
     assert not classify("PDF_UNREADABLE", "", None).retriable
+    assert not classify("NOT_A_DMER_FORM", "", None).retriable
     assert not classify("UNEXPECTED", "", None).retriable
+
+
+def test_not_a_dmer_form_has_a_fallback_note_for_mercury():
+    from dmer_common.dlq import FALLBACK_REASONS, PERMANENT_NOT_A_DMER_FORM
+
+    note = FALLBACK_REASONS[PERMANENT_NOT_A_DMER_FORM]
+    assert "does not appear to be a DMER form" in note
+
+
+def test_no_doctor_signature_is_permanent_with_its_own_note_for_mercury():
+    from dmer_common.dlq import (
+        FALLBACK_REASONS,
+        PERMANENT_NO_DOCTOR_SIGNATURE,
+        FailureCategory,
+    )
+
+    # GIVEN di-processor's NO_DOCTOR_SIGNATURE dead-letter reason
+    result = classify("NO_DOCTOR_SIGNATURE", "doctor_signature=unsigned", None)
+
+    # THEN it is a permanent business failure (Error outcome, no redrive)
+    assert result.category is FailureCategory.PERMANENT_BUSINESS
+    assert result.reason_code == PERMANENT_NO_DOCTOR_SIGNATURE
+    assert not result.retriable
+    # AND Intake is told why
+    assert FALLBACK_REASONS[PERMANENT_NO_DOCTOR_SIGNATURE] == (
+        "No doctor signature was found on the DMER."
+    )

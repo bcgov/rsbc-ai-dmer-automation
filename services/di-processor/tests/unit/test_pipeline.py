@@ -141,12 +141,36 @@ class FakeDICustom:
             content="",
             documents=[
                 {
+                    # A real DMER: the model is confident page 1 is its form.
+                    "confidence": 0.99,
                     "fields": {
-                        "dl_number": {"valueString": "01234567", "confidence": 0.99}
-                    }
+                        "dl_number": {"valueString": "01234567", "confidence": 0.99},
+                        "doctor_signature": {
+                            "type": "signature",
+                            "valueSignature": "signed",
+                        },
+                        # the form's printed texts, read into their fields
+                        "reason_for_examination_and_class_present": {
+                            "valueString": "REASON FOR EXAMINATION AND CLASS"
+                        },
+                        "physician_or_np_fax_present": {
+                            "valueString": "PHYSICIAN OR NP: FAX TO 250-952-6888"
+                        },
+                    },
                 }
             ],
         )
+
+
+def _with_header_field(raw):
+    """The real fixture plus reason_for_examination_and_class_present, which
+    its trim dropped (its header band is intact, so the model reads the
+    printed text there)."""
+    raw["documents"][0]["fields"]["reason_for_examination_and_class_present"] = {
+        "type": "string",
+        "valueString": "REASON FOR EXAMINATION AND CLASS",
+    }
+    return raw
 
 
 def _raw_message(**over):
@@ -174,6 +198,9 @@ def _pipeline(
     di_custom=None,
     stage_runs=None,
     prompt_version=None,
+    not_a_dmer_check=True,
+    not_a_dmer_min_confidence=0.95,
+    doctor_signature_check=True,
 ):
     """Build a Pipeline with extraction functions monkeypatched to fakes."""
     import di_processor.pipeline as pl
@@ -182,6 +209,7 @@ def _pipeline(
     monkeypatch.setattr(
         pl.render, "render_cropped_page", lambda b: Image.new("RGB", (10, 10))
     )
+    monkeypatch.setattr(pl.render, "page_count", lambda b: 2)
     monkeypatch.setattr(pl.render, "PAGE_NUMBER", 1, raising=False)
     monkeypatch.setattr(pl.splitter, "create_tiles", lambda img: [])
     monkeypatch.setattr(
@@ -211,7 +239,11 @@ def _pipeline(
 
     return Pipeline(
         config=PipelineConfig(
-            custom_model_id="rsbc-ocr-dmer-v9", prompt_version=prompt_version
+            custom_model_id="rsbc-ocr-dmer-v9",
+            prompt_version=prompt_version,
+            not_a_dmer_check=not_a_dmer_check,
+            not_a_dmer_min_confidence=not_a_dmer_min_confidence,
+            doctor_signature_check=doctor_signature_check,
         ),
         blob=blob or FakeBlob(),
         di_custom=di_custom or FakeDICustom(),
@@ -381,7 +413,7 @@ async def test_failure_routes_to_manual_review_and_reraises(monkeypatch):
 async def test_cutoff_flags_persisted_for_real_cut_off_sample(monkeypatch):
     # GIVEN the custom model returns the real bottom-cut-off DMER's layout
     fixture = FIXTURES / "top_level_raw_cutoff_bottom.json"
-    raw = json.loads(fixture.read_text(encoding="utf-8"))
+    raw = _with_header_field(json.loads(fixture.read_text(encoding="utf-8")))
     extractions = FakeExtractionRepo()
     blob = FakeBlob()
     publisher = FakePublisher()
@@ -391,6 +423,9 @@ async def test_cutoff_flags_persisted_for_real_cut_off_sample(monkeypatch):
         publisher=publisher,
         extractions=extractions,
         di_custom=FakeDICustom(raw),
+        # the sample is cut off at the bottom, signature box included; this
+        # test is about the flags, so the signature check is off
+        doctor_signature_check=False,
     )
 
     # WHEN the pipeline runs
@@ -441,6 +476,21 @@ async def test_comparison_fields_and_hash_persisted(monkeypatch):
     assert record.comparison_hash == comparison.comparison_hash(
         record.comparison_fields
     )
+
+
+async def test_page_count_persisted(monkeypatch):
+    # GIVEN a PDF with a medical report attached (five pages)
+    import di_processor.pipeline as pl
+
+    extractions = FakeExtractionRepo()
+    pipeline = _pipeline(monkeypatch, extractions=extractions)
+    monkeypatch.setattr(pl.render, "page_count", lambda b: 5)
+
+    # WHEN the pipeline runs
+    await pipeline.run(_raw_message())
+
+    # THEN the page count lands on the dmer_extraction row for the gateway
+    assert extractions.records[0].page_count == 5
 
 
 # --- audit trail (dmer_stage_run) -------------------------------------------
@@ -874,4 +924,410 @@ async def test_same_status_reentry_still_allowed(monkeypatch):
 
     # THEN EXTRACTING -> EXTRACTING is accepted and extraction completes
     assert repo.transitions == [PipelineStatus.EXTRACTING, PipelineStatus.EXTRACTED]
+    assert len(publisher.published) == 1
+
+
+# --- not a DMER form (NOT_A_DMER_FORM) ---------------------------------------
+
+
+def _non_dmer_page_di(confidence=0.99):
+    """The custom model's result for a page that is not an MV2011C: text, but
+    neither the form header nor the examiner block. *confidence* is the
+    model's document confidence (high by default, so only the band rule
+    applies)."""
+    from dmer_common.doc_intelligence import DIResult
+
+    def line(text, y):
+        return {
+            "content": text,
+            "polygon": [0.5, y, 5.0, y, 5.0, y + 0.1, 0.5, y + 0.1],
+        }
+
+    page = {
+        "pageNumber": 1,
+        "width": 8.5,
+        "height": 11.0,
+        "lines": [line("LABORATORY REPORT", 1.0), line("Results attached", 5.0)],
+    }
+
+    class DI:
+        def analyze(self, model_id, document, *, pages=None):
+            document = {"fields": {}}
+            if confidence is not None:
+                document["confidence"] = confidence
+            return DIResult(content="", pages=[page], documents=[document])
+
+    return DI()
+
+
+async def test_not_a_dmer_form_stops_before_ocr_and_dead_letters(monkeypatch):
+    import di_processor.pipeline as pl
+
+    # GIVEN page 1 shows neither the form header nor the examiner block
+    repo = FakeRepo()
+    blob = FakeBlob()
+    publisher = FakePublisher()
+    stage_runs = FakeStageRunRepo()
+    extractions = FakeExtractionRepo()
+    pipeline = _pipeline(
+        monkeypatch,
+        repo=repo,
+        blob=blob,
+        publisher=publisher,
+        stage_runs=stage_runs,
+        extractions=extractions,
+        di_custom=_non_dmer_page_di(),
+    )
+    ocr_calls = []
+    monkeypatch.setattr(pl.di_ocr, "ocr_tiles", lambda *a, **k: ocr_calls.append(1))
+
+    # WHEN the pipeline runs
+    failure = await _run_expecting_failure(pipeline)
+
+    # THEN it fails as NOT_A_DMER_FORM (the dead-letter reason the DLQ Drain
+    # maps to a permanent failure + the Error outcome), with a safe detail
+    assert failure.code is FailureCode.NOT_A_DMER_FORM
+    assert failure.dead_letter_reason == "NOT_A_DMER_FORM"
+    assert (
+        failure.safe_detail
+        == "form text not found (reason_for_examination_and_class_present, physician_or_np_fax_present)"
+    )
+    assert stage_runs.failed == [
+        (
+            1,
+            "NOT_A_DMER_FORM",
+            "form text not found (reason_for_examination_and_class_present, physician_or_np_fax_present)",
+        )
+    ]
+    # AND it goes to MANUAL_REVIEW before OCR / the LLM run, publishing nothing
+    assert PipelineStatus.MANUAL_REVIEW in repo.transitions
+    assert PipelineStatus.EXTRACTED not in repo.transitions
+    assert ocr_calls == []
+    assert publisher.published == []
+    assert extractions.records == []
+    # AND top_level.json is still kept as the evidence
+    assert [p for _, p in blob.uploads] == ["doc-1/top_level.json"]
+
+
+async def test_not_a_dmer_check_can_be_turned_off(monkeypatch):
+    # GIVEN the same page but the check turned off
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=_non_dmer_page_di(),
+        not_a_dmer_check=False,
+        doctor_signature_check=False,
+    )
+
+    # WHEN the pipeline runs THEN it is extracted and published as before
+    await pipeline.run(_raw_message())
+    assert len(publisher.published) == 1
+
+
+async def test_cut_off_dmer_is_not_stopped_by_the_check(monkeypatch):
+    # GIVEN the real bottom-cut-off DMER (header found, examiner block not)
+    raw = _with_header_field(
+        json.loads(
+            (FIXTURES / "top_level_raw_cutoff_bottom.json").read_text(encoding="utf-8")
+        )
+    )
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=FakeDICustom(raw),
+        doctor_signature_check=False,  # this test is the not-a-DMER rules
+    )
+
+    # WHEN the pipeline runs THEN it is still extracted and published
+    await pipeline.run(_raw_message())
+    assert len(publisher.published) == 1
+
+
+# --- not a DMER form by document confidence ----------------------------------
+
+
+def _other_form_page_di(confidence, fax_field_read=False):
+    """Another RoadSafetyBC form (an MV 2402 in TEST): "RoadSafetyBC" at the
+    top and generic bottom labels, so the band check sees a DMER cut off at
+    the top. *confidence* is the model's document confidence; with
+    *fax_field_read* the model also reads "PHYSICIAN OR NP:" into the fax
+    field, so the bottom band counts (a DMER cut off at the top)."""
+    from dmer_common.doc_intelligence import DIResult
+
+    def line(text, y_ratio):
+        y = y_ratio * 11.0
+        return {
+            "content": text,
+            "polygon": [0.5, y, 5.0, y, 5.0, y + 0.1, 0.5, y + 0.1],
+        }
+
+    page = {
+        "pageNumber": 1,
+        "width": 8.5,
+        "height": 11.0,
+        "lines": [
+            line("RoadSafetyBC", 0.05),
+            line("Examination Date", 0.80),
+            line("TELEPHONE NO.", 0.85),
+        ],
+    }
+    fields = {
+        "form_version": {
+            "valueString": "MV 2402 (02/16)",
+            "content": "MV 2402 (02/16)",
+            "confidence": 0.959,
+        }
+    }
+    if fax_field_read:
+        fields["physician_or_np_fax_present"] = {
+            "valueString": "PHYSICIAN OR NP: FAX TO 250-952-6888",
+            "content": "PHYSICIAN OR NP: FAX TO 250-952-6888",
+            "confidence": 0.95,
+        }
+        fields["doctor_signature"] = {"type": "signature", "valueSignature": "signed"}
+
+    class DI:
+        def analyze(self, model_id, document, *, pages=None):
+            return DIResult(
+                content="",
+                pages=[page],
+                documents=[{"confidence": confidence, "fields": fields}],
+            )
+
+    return DI()
+
+
+async def test_low_document_confidence_stops_as_not_a_dmer(monkeypatch):
+    import di_processor.pipeline as pl
+
+    # GIVEN the other form, which the model scores 0.067 (TEST's value)
+    repo = FakeRepo()
+    blob = FakeBlob()
+    publisher = FakePublisher()
+    stage_runs = FakeStageRunRepo()
+    pipeline = _pipeline(
+        monkeypatch,
+        repo=repo,
+        blob=blob,
+        publisher=publisher,
+        stage_runs=stage_runs,
+        di_custom=_other_form_page_di(0.067),
+    )
+    ocr_calls = []
+    monkeypatch.setattr(pl.di_ocr, "ocr_tiles", lambda *a, **k: ocr_calls.append(1))
+
+    # WHEN the pipeline runs
+    failure = await _run_expecting_failure(pipeline)
+
+    # THEN it fails as NOT_A_DMER_FORM (-> Error to Intake via the DLQ Drain),
+    # naming the confidence rule, before OCR / the LLM, publishing nothing
+    assert failure.code is FailureCode.NOT_A_DMER_FORM
+    assert failure.safe_detail == "document_confidence=0.067 < 0.95"
+    assert stage_runs.failed == [
+        (1, "NOT_A_DMER_FORM", "document_confidence=0.067 < 0.95")
+    ]
+    assert PipelineStatus.MANUAL_REVIEW in repo.transitions
+    assert ocr_calls == []
+    assert publisher.published == []
+    # AND top_level.json keeps the evidence, the confidence included
+    saved = blob.objects["doc-1/top_level.json"]
+    assert saved["document_confidence"] == 0.067
+    assert saved["located_field_count"] == 1
+    assert (saved["cutoff"]["has_header"], saved["cutoff"]["has_signature"]) == (
+        False,
+        True,
+    )
+
+
+async def test_confident_model_lets_the_document_through(monkeypatch):
+    # GIVEN a page with its bottom band (labels + fax field) but no header,
+    # and the model confident it is its form
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=_other_form_page_di(0.99, fax_field_read=True),
+    )
+
+    # WHEN the pipeline runs THEN it is extracted as a (cut-off) DMER
+    await pipeline.run(_raw_message())
+    assert len(publisher.published) == 1
+
+
+async def test_minimum_confidence_comes_from_the_config(monkeypatch):
+    # GIVEN the minimum set below the document's confidence
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=_other_form_page_di(0.067, fax_field_read=True),
+        not_a_dmer_min_confidence=0.05,
+    )
+
+    # WHEN the pipeline runs THEN it is not stopped
+    await pipeline.run(_raw_message())
+    assert len(publisher.published) == 1
+
+
+async def test_turning_the_check_off_also_turns_off_the_confidence_rule(monkeypatch):
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=_other_form_page_di(0.067),
+        not_a_dmer_check=False,
+        doctor_signature_check=False,
+    )
+
+    await pipeline.run(_raw_message())
+    assert len(publisher.published) == 1
+
+
+# --- no doctor signature (NO_DOCTOR_SIGNATURE) --------------------------------
+
+
+def _dmer_di(signature):
+    """A real-looking DMER (confident model, both bands with their fields)
+    whose doctor_signature field is *signature* (None: not returned)."""
+    from dmer_common.doc_intelligence import DIResult
+
+    def line(text, y_ratio):
+        y = y_ratio * 11.0
+        return {
+            "content": text,
+            "polygon": [0.5, y, 5.0, y, 5.0, y + 0.1, 0.5, y + 0.1],
+        }
+
+    page = {
+        "pageNumber": 1,
+        "width": 8.5,
+        "height": 11.0,
+        "lines": [
+            line("RoadSafetyBC", 0.04),
+            line("DRIVER'S MEDICAL EXAMINATION", 0.06),
+            line("AREA ABOVE FOR OFFICE USE", 0.10),
+            line("EXAMINING PHYSICIAN'S OR NP'S NAME AND ADDRESS", 0.90),
+            line("Physician's or NP's Signature", 0.93),
+        ],
+    }
+    fields = {
+        "reason_for_examination_and_class_present": {
+            "valueString": "REASON FOR EXAMINATION AND CLASS"
+        },
+        "physician_or_np_fax_present": {
+            "valueString": "PHYSICIAN OR NP: FAX TO 250-952-6888"
+        },
+    }
+    if signature is not None:
+        fields["doctor_signature"] = signature
+
+    class DI:
+        def analyze(self, model_id, document, *, pages=None):
+            return DIResult(
+                content="",
+                pages=[page],
+                documents=[{"confidence": 0.999, "fields": fields}],
+            )
+
+    return DI()
+
+
+@pytest.mark.parametrize(
+    ("signature", "detail"),
+    [
+        (
+            {"type": "signature", "valueSignature": "unsigned"},
+            "doctor_signature=unsigned",
+        ),
+        ({"type": "signature", "confidence": 0.98}, "doctor_signature=not found"),
+        (None, "doctor_signature=not found"),
+    ],
+)
+async def test_unsigned_dmer_stops_as_no_doctor_signature(
+    monkeypatch, signature, detail
+):
+    import di_processor.pipeline as pl
+
+    # GIVEN a DMER whose signature box is empty, or not found
+    repo = FakeRepo()
+    blob = FakeBlob()
+    publisher = FakePublisher()
+    stage_runs = FakeStageRunRepo()
+    pipeline = _pipeline(
+        monkeypatch,
+        repo=repo,
+        blob=blob,
+        publisher=publisher,
+        stage_runs=stage_runs,
+        di_custom=_dmer_di(signature),
+    )
+    ocr_calls = []
+    monkeypatch.setattr(pl.di_ocr, "ocr_tiles", lambda *a, **k: ocr_calls.append(1))
+
+    # WHEN the pipeline runs
+    failure = await _run_expecting_failure(pipeline)
+
+    # THEN it fails as NO_DOCTOR_SIGNATURE (-> Error to Intake via the DLQ
+    # Drain), before OCR / the LLM, publishing nothing
+    assert failure.code is FailureCode.NO_DOCTOR_SIGNATURE
+    assert failure.dead_letter_reason == "NO_DOCTOR_SIGNATURE"
+    assert failure.safe_detail == detail
+    assert stage_runs.failed == [(1, "NO_DOCTOR_SIGNATURE", detail)]
+    assert PipelineStatus.MANUAL_REVIEW in repo.transitions
+    assert ocr_calls == []
+    assert publisher.published == []
+    # AND top_level.json records the signature status
+    assert (
+        blob.objects["doc-1/top_level.json"]["doctor_signature"] == detail.split("=")[1]
+    )
+
+
+async def test_signed_dmer_carries_on(monkeypatch):
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=_dmer_di({"type": "signature", "valueSignature": "signed"}),
+    )
+
+    await pipeline.run(_raw_message())
+    assert len(publisher.published) == 1
+
+
+async def test_bottom_cut_off_dmer_has_no_signature(monkeypatch):
+    # GIVEN the real DMER cut off at the bottom: its signature box is gone
+    raw = _with_header_field(
+        json.loads(
+            (FIXTURES / "top_level_raw_cutoff_bottom.json").read_text(encoding="utf-8")
+        )
+    )
+    pipeline = _pipeline(monkeypatch, di_custom=FakeDICustom(raw))
+
+    # WHEN the pipeline runs THEN it goes to Intake as unsigned
+    failure = await _run_expecting_failure(pipeline)
+    assert failure.code is FailureCode.NO_DOCTOR_SIGNATURE
+    assert failure.safe_detail == "doctor_signature=not found"
+
+
+async def test_a_non_dmer_is_reported_as_not_a_dmer_not_as_unsigned(monkeypatch):
+    # GIVEN a page that is not a DMER (and has no signature either)
+    pipeline = _pipeline(monkeypatch, di_custom=_other_form_page_di(0.067))
+
+    # THEN the not-a-DMER rule wins
+    failure = await _run_expecting_failure(pipeline)
+    assert failure.code is FailureCode.NOT_A_DMER_FORM
+
+
+async def test_signature_check_can_be_turned_off(monkeypatch):
+    publisher = FakePublisher()
+    pipeline = _pipeline(
+        monkeypatch,
+        publisher=publisher,
+        di_custom=_dmer_di(None),
+        doctor_signature_check=False,
+    )
+
+    await pipeline.run(_raw_message())
     assert len(publisher.published) == 1

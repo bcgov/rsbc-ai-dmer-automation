@@ -17,6 +17,8 @@ from dmer_common.db.driver_lookup import (
     DRIVER_AMBIGUOUS,
     DRIVER_NOT_FOUND,
     LICENCE_LOOKUP,
+    LICENCE_MISMATCH,
+    LICENCE_NOT_VERIFIED,
     LICENCE_UNREADABLE,
     MERCURY_SUPPLIED,
     DriverLookupBusyError,
@@ -49,7 +51,7 @@ SETTINGS = MercuryDriverSettings(
     base_url="https://mercury/drivers",
     api_key="key",  # pragma: allowlist secret
     counted_document_types=frozenset({"dmer"}),
-    uncounted_document_statuses=frozenset({"rejected"}),
+    waiting_document_statuses=frozenset({"uploaded"}),
 )
 
 
@@ -64,6 +66,7 @@ def dependencies(monkeypatch):
     repository = SimpleNamespace(
         start_or_resume=AsyncMock(return_value=_run_for(licence_read=LICENCE)),
         attach_driver=AsyncMock(return_value=(DRIVER_KEY, "eval-1")),
+        licence_check_failed=AsyncMock(return_value=(DRIVER_KEY, "eval-1")),
         manual_review=AsyncMock(),
         fail=AsyncMock(),
     )
@@ -80,6 +83,8 @@ def dependencies(monkeypatch):
     monkeypatch.setattr(activity, "driver_lookup_session", session)
     monkeypatch.setattr(activity, "_get_async_engine", AsyncMock(return_value=engine))
     monkeypatch.setattr(activity, "MercuryClient", lambda: client)
+    # No storage by default: the fallback note goes without the form's details.
+    monkeypatch.delenv("BLOB_ACCOUNT_URL", raising=False)
     return SimpleNamespace(repo=repository, engine=engine, client=client)
 
 
@@ -99,9 +104,9 @@ def test_page_licence_found_once_is_attached_and_flagged_as_a_lookup(dependencie
     d.engine.dispose.assert_awaited_once()
 
 
-def test_expected_count_is_counted_types_not_in_uncounted_statuses(dependencies):
+def test_expected_count_is_counted_types_in_waiting_statuses(dependencies):
     _run()
-    # DMER/Rejected and Test Report/Uploaded are not counted.
+    # Only DMER/Uploaded: DMER/Rejected and Test Report/Uploaded are not counted.
     assert (
         dependencies.repo.attach_driver.call_args.kwargs["expected_document_count"] == 1
     )
@@ -110,9 +115,10 @@ def test_expected_count_is_counted_types_not_in_uncounted_statuses(dependencies)
 @pytest.mark.parametrize(
     "types,statuses,expected",
     [
-        ({"dmer"}, set(), 2),
-        ({"dmer", "test report"}, {"rejected"}, 2),
-        ({"dmer", "test report"}, set(), 3),
+        ({"dmer"}, {"uploaded"}, 1),
+        ({"dmer"}, set(), 0),
+        ({"dmer", "test report"}, {"uploaded"}, 2),
+        ({"dmer", "test report"}, {"uploaded", "rejected"}, 3),
     ],
 )
 def test_expected_count_follows_configuration(types, statuses, expected):
@@ -120,38 +126,61 @@ def test_expected_count_follows_configuration(types, statuses, expected):
         activity.expected_document_count(
             MERCURY_DRIVER,
             counted_types=frozenset(types),
-            uncounted_statuses=frozenset(statuses),
+            waiting_statuses=frozenset(statuses),
         )
         == expected
     )
 
 
-def test_mercury_supplied_driver_is_kept_and_a_different_page_licence_is_recorded(
-    dependencies,
-):
+def test_mercury_supplied_driver_confirmed_by_the_page_is_attached(dependencies):
     d = dependencies
     d.repo.start_or_resume.return_value = _run_for(
-        driver_key=DRIVER_KEY, driver_licence=LICENCE, licence_read=OTHER_LICENCE
+        driver_key=DRIVER_KEY, driver_licence=LICENCE, licence_read=LICENCE
     )
     assert _run() == {"driver_key": DRIVER_KEY}
-    d.client.get_driver_by_licence.assert_called_once_with(
-        LICENCE
-    )  # Mercury's, not the page's
+    d.client.get_driver_by_licence.assert_called_once_with(LICENCE)
     kwargs = d.repo.attach_driver.call_args.kwargs
     assert kwargs["resolved_by"] == MERCURY_SUPPLIED
-    assert kwargs["licence_mismatch"] is True
+    assert kwargs["licence_mismatch"] is False
+    d.repo.licence_check_failed.assert_not_awaited()
 
 
-@pytest.mark.parametrize("licence_read", [LICENCE, None])
-def test_mercury_supplied_driver_without_a_different_page_licence_is_no_mismatch(
-    dependencies, licence_read
+@pytest.mark.parametrize(
+    "licence_read,reason",
+    [(OTHER_LICENCE, LICENCE_MISMATCH), (None, LICENCE_NOT_VERIFIED)],
+)
+def test_mercury_supplied_driver_not_confirmed_by_the_page_goes_to_intake(
+    dependencies, licence_read, reason
 ):
+    """A different (or unreadable) page licence: Error to Intake, but still in
+    Mercury's driver's batch -- the result carries the driver to signal."""
     d = dependencies
     d.repo.start_or_resume.return_value = _run_for(
         driver_key=DRIVER_KEY, driver_licence=LICENCE, licence_read=licence_read
     )
-    _run()
-    assert d.repo.attach_driver.call_args.kwargs["licence_mismatch"] is False
+    assert _run() == {"manual_review": True, "reason": reason, "driver_key": DRIVER_KEY}
+    # Mercury is searched with its own driver's licence, never the page's.
+    d.client.get_driver_by_licence.assert_called_once_with(LICENCE)
+    kwargs = d.repo.licence_check_failed.call_args.kwargs
+    assert kwargs["reason"] == reason
+    assert kwargs["form_licence"] == licence_read
+    assert kwargs["mercury_driver"].licence_number == LICENCE
+    assert kwargs["expected_document_count"] == 1
+    d.repo.attach_driver.assert_not_awaited()
+    d.repo.manual_review.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "driver_licence,licence_read,expected",
+    [
+        (LICENCE, LICENCE, None),
+        (LICENCE, OTHER_LICENCE, LICENCE_MISMATCH),
+        (LICENCE, None, LICENCE_NOT_VERIFIED),
+        (LICENCE, "", LICENCE_NOT_VERIFIED),
+    ],
+)
+def test_licence_check(driver_licence, licence_read, expected):
+    assert activity.licence_check(driver_licence, licence_read) == expected
 
 
 @pytest.mark.parametrize(
@@ -171,10 +200,110 @@ def test_unresolvable_documents_go_to_manual_review(dependencies, run, drivers, 
     d.repo.start_or_resume.return_value = run
     d.client.get_driver_by_licence.return_value = drivers
     assert _run() == {"manual_review": True, "reason": reason}
-    assert d.repo.manual_review.call_args.kwargs["reason"] == reason
+    kwargs = d.repo.manual_review.call_args.kwargs
+    assert kwargs["reason"] == reason
     d.repo.attach_driver.assert_not_awaited()
     if reason == LICENCE_UNREADABLE:
         d.client.get_driver_by_licence.assert_not_called()
+        assert kwargs["looked_up_licence"] is None
+    else:
+        # The note names the licence searched: here, the one read off the page.
+        assert kwargs["looked_up_licence"] == LICENCE
+        assert kwargs["looked_up_by"] == LICENCE_LOOKUP
+
+
+@pytest.mark.parametrize(
+    "drivers,reason",
+    [([], DRIVER_NOT_FOUND), ([MERCURY_DRIVER, MERCURY_DRIVER], DRIVER_AMBIGUOUS)],
+)
+def test_mercurys_driver_not_resolved_names_mercurys_licence_in_the_note(
+    dependencies, drivers, reason
+):
+    d = dependencies
+    d.repo.start_or_resume.return_value = _run_for(
+        driver_key=DRIVER_KEY, driver_licence=LICENCE, licence_read=OTHER_LICENCE
+    )
+    d.client.get_driver_by_licence.return_value = drivers
+    assert _run() == {"manual_review": True, "reason": reason}
+    d.client.get_driver_by_licence.assert_called_once_with(LICENCE)
+    kwargs = d.repo.manual_review.call_args.kwargs
+    assert kwargs["looked_up_licence"] == LICENCE  # Mercury's, not the page's
+    assert kwargs["looked_up_by"] == MERCURY_SUPPLIED
+
+
+class _FormBlob:
+    """BlobClient stand-in serving one document's combined.json."""
+
+    def __init__(self, account_url, combined=None, error=None):
+        self.account_url = account_url
+        self.combined = combined
+        self.error = error
+        self.urls = []
+
+    def blob_url(self, container, path):
+        return f"{self.account_url}/{container}/{path}"
+
+    def download_if_exists(self, url):
+        self.urls.append(url)
+        if self.error:
+            raise self.error
+        return None if self.combined is None else json.dumps(self.combined).encode()
+
+
+def _form_blob(monkeypatch, **kwargs):
+    monkeypatch.setenv("BLOB_ACCOUNT_URL", "https://data.blob")
+    made = []
+
+    def factory(account_url):
+        made.append(_FormBlob(account_url, **kwargs))
+        return made[-1]
+
+    monkeypatch.setattr(activity, "BlobClient", factory)
+    return made
+
+
+def test_manual_review_gets_the_driver_details_from_the_forms_combined_json(
+    dependencies, monkeypatch
+):
+    d = dependencies
+    made = _form_blob(
+        monkeypatch,
+        combined={
+            "fields": {"dl_number": "1234567", "first_name": "Jo", "last_name": "Doe"}
+        },
+    )
+    d.client.get_driver_by_licence.return_value = []
+    assert _run() == {"manual_review": True, "reason": DRIVER_NOT_FOUND}
+    form = d.repo.manual_review.call_args.kwargs["form_driver"]
+    assert (form.licence, form.first_name, form.last_name) == ("1234567", "Jo", "Doe")
+    assert made[0].urls == [f"https://data.blob/extracted-dmer/{DOC_ID}/combined.json"]
+
+
+@pytest.mark.parametrize(
+    "blob_kwargs",
+    [{"combined": None}, {"error": RuntimeError("storage down")}],
+    ids=["missing", "unreadable"],
+)
+def test_manual_review_still_happens_without_the_forms_driver_details(
+    dependencies, monkeypatch, blob_kwargs
+):
+    d = dependencies
+    _form_blob(monkeypatch, **blob_kwargs)
+    d.client.get_driver_by_licence.return_value = []
+    assert _run() == {"manual_review": True, "reason": DRIVER_NOT_FOUND}
+    form = d.repo.manual_review.call_args.kwargs["form_driver"]
+    assert (form.licence, form.first_name, form.last_name) == (None, None, None)
+
+
+def test_without_a_blob_account_the_note_goes_without_the_forms_details(
+    dependencies, monkeypatch
+):
+    d = dependencies
+    monkeypatch.delenv("BLOB_ACCOUNT_URL", raising=False)
+    d.client.get_driver_by_licence.return_value = []
+    _run()
+    form = d.repo.manual_review.call_args.kwargs["form_driver"]
+    assert form.licence is None and form.first_name is None
 
 
 @pytest.mark.parametrize(
@@ -184,6 +313,14 @@ def test_unresolvable_documents_go_to_manual_review(dependencies, run, drivers, 
         (
             DriverLookupOutcome(None, DRIVER_NOT_FOUND),
             {"manual_review": True, "reason": DRIVER_NOT_FOUND},
+        ),
+        (
+            DriverLookupOutcome(DRIVER_KEY, LICENCE_MISMATCH),
+            {
+                "manual_review": True,
+                "reason": LICENCE_MISMATCH,
+                "driver_key": DRIVER_KEY,
+            },
         ),
     ],
 )
@@ -223,6 +360,7 @@ def test_the_licence_is_never_in_the_result_or_logs(dependencies, monkeypatch):
         driver_key=DRIVER_KEY, driver_licence=LICENCE, licence_read=OTHER_LICENCE
     )
     result = _run()
+    assert result["reason"] == LICENCE_MISMATCH  # the mismatch path logs too
     logged = repr(log.mock_calls) + repr(result)
     for value in (LICENCE, OTHER_LICENCE, "1234567"):
         assert value not in logged

@@ -5,7 +5,7 @@ Service Bus session), under the driver's advisory lock (the second guard):
 
 1. Find the driver's open evaluation (Driver Lookup made it).
 2. Load the batch: every document counted into it.
-3. Re-check Mercury (``GET by driver_licence``) -- "verify twice".
+3. Re-check Mercury (``POST drivers/lookup``) -- "verify twice".
 4. Completeness. Not ready -> record WAITING (with the Mercury check time
    and refreshed count) and stop; the next document's signal, or the
    Reconciliation Sweeper, evaluates it again.
@@ -37,13 +37,14 @@ from dmer_common.db.driver_decision import (
 from dmer_common.telemetry import get_logger
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from .batch import to_facts
+from .batch import to_facts, uploaded_dates
 from .decision import (
     DocumentDecision,
     WaitReason,
     check_completeness,
     decide,
     mercury_waiting_count,
+    waiting_documents,
 )
 
 _log = get_logger(__name__)
@@ -88,7 +89,7 @@ UNVERIFIED_NOTE = (
     "driver, checked 6 times over about 8 hours. Sent for manual review."
 )
 
-# Mercury GET by driver_licence: licence -> list of driver records ([] = none).
+# Mercury POST drivers/lookup: licence -> list of driver records ([] = none).
 MercuryLookup = Callable[[str], list[dict[str, Any]]]
 
 
@@ -116,7 +117,7 @@ async def evaluate_driver(
     *,
     mercury_lookup: MercuryLookup,
     counted_types: frozenset[str],
-    uncounted_statuses: frozenset[str],
+    waiting_statuses: frozenset[str],
     final_attempt: bool = False,
     session=driver_decision_session,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -147,8 +148,8 @@ async def evaluate_driver(
             return Evaluation(Result.ALREADY_DECIDED, evaluation.id)
 
         batch = await repo.load_batch(evaluation.id)
-        expected = await _mercury_expected(
-            repo, mercury_lookup, counted_types, uncounted_statuses
+        expected, uploaded = await _mercury_expected(
+            repo, mercury_lookup, counted_types, waiting_statuses
         )
         completeness = check_completeness(expected, batch)
         now = clock()
@@ -231,9 +232,26 @@ async def evaluate_driver(
             records: tuple[DecisionRecord, ...] = ()
             summary: dict[str, Any] = {"document_count": 0}
             if to_decide:
-                batch_decision = decide(
-                    [to_facts(d, driver_key=driver_key) for d in to_decide]
-                )
+                facts = [
+                    to_facts(
+                        d,
+                        driver_key=driver_key,
+                        uploaded_date=uploaded.get(str(d.document_guid).lower()),
+                    )
+                    for d in to_decide
+                ]
+                missing = sum(f.uploaded_date is None for f in facts)
+                if missing and len(facts) > 1:
+                    # Ordering falls back to received_date for these (counts only).
+                    _log.warning(
+                        "decision gateway: Mercury gave no upload date",
+                        extra={
+                            "driver_evaluation_id": evaluation.id,
+                            "missing_uploaded_date_count": missing,
+                            "batch_size": len(facts),
+                        },
+                    )
+                batch_decision = decide(facts)
                 records = tuple(decision_record(d) for d in batch_decision.decisions)
                 summary = batch_decision.summary
             summary = {
@@ -282,14 +300,17 @@ async def _mercury_expected(
     repo,
     mercury_lookup: MercuryLookup,
     counted_types: frozenset[str],
-    uncounted_statuses: frozenset[str],
-) -> int | None:
-    """Mercury's waiting DMERs for the driver, or None if it can't be verified
-    (no licence on record, Mercury unavailable, no driver or several)."""
+    waiting_statuses: frozenset[str],
+) -> tuple[int | None, dict[str, datetime]]:
+    """The driver's DMERs still waiting for a decision -- Mercury's waiting
+    DMERs less those we've already given an outcome -- or None if it can't
+    be verified (no licence on record, Mercury unavailable, no driver or
+    several); and, from the same answer, each document's Mercury upload date
+    by lower-case ``document_guid`` (what the gateway orders copies by)."""
     licence = await repo.driver_licence()
     if not licence:
         _log.error("decision gateway: driver has no licence on record")
-        return None
+        return None, {}
     try:
         drivers = await asyncio.to_thread(mercury_lookup, licence)
     except Exception as exc:  # noqa: BLE001 - wait and retry later, never guess
@@ -297,7 +318,21 @@ async def _mercury_expected(
             "decision gateway: Mercury lookup failed",
             extra={"error_code": type(exc).__name__},
         )
-        return None
-    return mercury_waiting_count(
-        drivers, counted_types=counted_types, uncounted_statuses=uncounted_statuses
+        return None, {}
+    already_decided: frozenset[str] = frozenset()
+    if len(drivers) == 1:
+        types = {t.strip().lower() for t in counted_types}
+        waiting = {s.strip().lower() for s in waiting_statuses}
+        guids = [
+            str(d["document_guid"])
+            for d in waiting_documents(drivers[0], types, waiting)
+            if d.get("document_guid")
+        ]
+        already_decided = await repo.already_decided(guids)
+    expected = mercury_waiting_count(
+        drivers,
+        counted_types=counted_types,
+        waiting_statuses=waiting_statuses,
+        already_decided=already_decided,
     )
+    return expected, uploaded_dates(drivers)

@@ -9,6 +9,12 @@ complete; handler raises -> dead-letter.
 Stages (page 1 only), all persisted under the single ``extracted-dmer`` container:
   A. custom-model top-level extraction  -> extracted-dmer/<doc>/top_level.json
      (+ cut-off flags from the same call's layout -> dmer_extraction)
+     Not a DMER form -> NOT_A_DMER_FORM: the model's document confidence
+     below the minimum (0.95 by default), or neither the form header nor the
+     examiner block found. Stop before B (no OCR, no LLM); the DLQ Drain sends
+     the Error outcome.
+     A DMER whose doctor_signature box isn't signed (or isn't found) ->
+     NO_DOCTOR_SIGNATURE, the same way.
   B. render + tile + prebuilt-read OCR  -> extracted-dmer/<doc>/ocr.json
   C. LLM reconstruction of handwriting  -> extracted-dmer/<doc>/handwritten.json
   D. merge (custom base + handwritten)  -> extracted-dmer/<doc>/combined.json
@@ -94,6 +100,7 @@ from dmer_common.telemetry import get_logger
 
 from .extraction import (
     comparison,
+    cutoff,
     di_ocr,
     licence,
     llm_reconstruct,
@@ -128,6 +135,14 @@ class PipelineConfig:
     custom_model_id: str
     prompt_version: str | None = None
     ocr_concurrency: int = di_ocr.DEFAULT_OCR_CONCURRENCY
+    # Stop a page that is not a DMER form (NOT_A_DMER_FORM) before OCR and
+    # the LLM: document confidence below not_a_dmer_min_confidence, or neither
+    # the form header nor the examiner block (cutoff.not_a_dmer_reason).
+    not_a_dmer_check: bool = True
+    not_a_dmer_min_confidence: float = cutoff.MIN_DOCUMENT_CONFIDENCE
+    # Stop a DMER whose doctor_signature box isn't signed
+    # (NO_DOCTOR_SIGNATURE) before OCR and the LLM.
+    doctor_signature_check: bool = True
 
 
 class Pipeline:
@@ -252,9 +267,37 @@ class Pipeline:
                     top_level_path(doc_id),
                     top.model_dump(mode="json"),
                 )
+            # Not a DMER form: the model isn't confident page 1 is its form,
+            # or neither the form header nor the examiner block is there.
+            # Stop here -- no OCR, no LLM -- and let the DLQ Drain send
+            # Mercury the Error outcome (PERMANENT_BUSINESS). The
+            # top_level.json above keeps the evidence (confidence, anchors).
+            reason = (
+                cutoff.not_a_dmer_reason(
+                    top.cutoff,
+                    top.document_confidence,
+                    min_confidence=self._cfg.not_a_dmer_min_confidence,
+                )
+                if self._cfg.not_a_dmer_check
+                else None
+            )
+            if reason is not None:
+                raise PipelineFailure(FailureCode.NOT_A_DMER_FORM, reason)
+            # A DMER must be signed by the physician / NP: otherwise it goes
+            # to Intake as an error the same way (checked after the
+            # not-a-DMER rules, so a non-DMER is reported as that).
+            if (
+                self._cfg.doctor_signature_check
+                and top.doctor_signature != cutoff.SIGNED
+            ):
+                raise PipelineFailure(
+                    FailureCode.NO_DOCTOR_SIGNATURE,
+                    f"doctor_signature={top.doctor_signature}",
+                )
 
             # Stage B: render + tile + prebuilt-read OCR.
             with failure_step(FailureCode.PDF_UNREADABLE):
+                pages = render.page_count(pdf_bytes)
                 image = render.render_cropped_page(pdf_bytes)
             tiles = splitter.create_tiles(image)
             with failure_step(FailureCode.OCR_FAILED):
@@ -313,6 +356,7 @@ class Pipeline:
                         has_header=combined.cutoff.has_header,
                         has_signature=combined.cutoff.has_signature,
                         is_cutoff=combined.cutoff.is_cutoff,
+                        page_count=pages,
                         comparison_fields=compare,
                         comparison_hash=comparison.comparison_hash(compare),
                     )

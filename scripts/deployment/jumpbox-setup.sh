@@ -39,6 +39,21 @@ QUEUE_VIEWER_RAW_URL="${2:?queueViewerRawUrl argument required}"
 HOME_DIR="/home/${ADMIN_USERNAME}"
 
 export DEBIAN_FRONTEND=noninteractive
+# needrestart (run by apt after installs) would otherwise restart services
+# itself, racing this script's own restarts: on a new TEST VM (2026-12-01) it
+# cancelled "systemctl restart xrdp" and failed the extension. List only.
+export NEEDRESTART_MODE=l
+
+# Restart a service, retrying: a restart can still be cancelled by a job the
+# system queued meanwhile.
+restart_service() {
+  local attempt
+  for attempt in 1 2 3; do
+    systemctl restart "$1" && return 0
+    sleep 5
+  done
+  systemctl restart "$1"
+}
 
 # ---------------------------------------------------------------------------
 # 1. Desktop environments -- both XFCE and GNOME, switchable (see step 4).
@@ -51,7 +66,7 @@ export DEBIAN_FRONTEND=noninteractive
 # ---------------------------------------------------------------------------
 apt-get update
 
-apt-get install -y xfce4 xfce4-goodies xrdp
+apt-get install -y xfce4 xfce4-goodies xrdp dbus-x11
 
 echo "gdm3 shared/default-x-display-manager select gdm3" | debconf-set-selections
 apt-get install -y ubuntu-desktop gdm3
@@ -76,8 +91,12 @@ adduser xrdp ssl-cert
 # 3. Default session: XFCE.
 #    Proven stable across this whole setup; GNOME is left available as an
 #    equally-supported option (switch-desktop.sh), not a fallback.
+#    dbus-launch gives each RDP login its own session bus: on the shared
+#    user bus, a login left running (RDP window closed, not logged out)
+#    makes the next xfce4-session see a session manager already there and
+#    exit at once -- a black screen and a disconnect (hit on TEST).
 # ---------------------------------------------------------------------------
-echo "xfce4-session" > "${HOME_DIR}/.xsession"
+echo "dbus-launch --exit-with-session xfce4-session" > "${HOME_DIR}/.xsession"
 
 # ---------------------------------------------------------------------------
 # 4. switch-desktop.sh -- flips which session xrdp launches on next login.
@@ -94,7 +113,7 @@ cat > "${HOME_DIR}/switch-desktop.sh" << 'SWITCHEOF'
 set -euo pipefail
 case "${1:-}" in
   xfce)
-    echo "xfce4-session" > "$HOME/.xsession"
+    echo "dbus-launch --exit-with-session xfce4-session" > "$HOME/.xsession"
     echo "Switched to XFCE. Reconnect via RDP to take effect."
     ;;
   gnome)
@@ -158,8 +177,8 @@ chown -R "${ADMIN_USERNAME}:${ADMIN_USERNAME}" \
   "${HOME_DIR}/.local" \
   "${HOME_DIR}/Desktop"
 
-systemctl restart xrdp
-systemctl restart xrdp-sesman
+restart_service xrdp
+restart_service xrdp-sesman
 
 # ---------------------------------------------------------------------------
 # 9. SSH: no password login (MCSB IM.6, "Authentication to Linux machines

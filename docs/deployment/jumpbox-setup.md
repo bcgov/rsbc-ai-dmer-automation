@@ -87,7 +87,7 @@ terminal). `scp` through a Bastion tunnel is the reliable path:
 ```bash
 az network bastion tunnel --name rsbc-dmer-ai-bastion --resource-group rsbc-dmer-ai-optimization-rg --target-resource-id <vm-resource-id> --resource-port 22 --port 2222 &
 TUNNEL_PID=$!
-scp -P 2222 <local-file> rsbc-dmer@127.0.0.1:<destination-path>
+scp -P 2222 <local-file> <admin>@127.0.0.1:<destination-path>
 kill $TUNNEL_PID
 ```
 
@@ -99,7 +99,7 @@ Prompts for the local admin account's password (set via `sudo passwd
 Two different identities exist on this VM, with two different home
 directories:
 
-- **The local admin account** (`adminUsername`, e.g. `rsbc-dmer`) — the
+- **The local admin account** (`adminUsername`; kept out of the repo) — the
   actual RDP login user. Its home directory is what `jumpbox-setup.sh`
   writes to, and what actually matters for the desktop session.
 - **The AAD identity** used by `az network bastion ssh --auth-type AAD` —

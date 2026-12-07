@@ -10,7 +10,7 @@
 
 targetScope = 'resourceGroup'
 
-import { buildTags } from 'modules/shared/tags.bicep'
+import { buildProvenanceTags, buildTags } from 'modules/shared/tags.bicep'
 
 @description('Target environment: dev | test | prod')
 @allowed([
@@ -73,12 +73,19 @@ param owner string = 'RSBC-DMER'
 @description('Data classification tag value.')
 param dataClassification string = 'protected-b'
 
+
+@description('Git commit the deployment is made from (tag deployedFrom).')
+param deployedFrom string = ''
+
 module alerts 'modules/monitor/alerts.bicep' = {
   name: '${deployment().name}-alerts'
   params: {
     environment: environment
     location: location
-    tags: buildTags(environment, 'monitoring', costCenter, owner, dataClassification)
+    tags: union(
+      buildTags(environment, 'monitoring', costCenter, owner, dataClassification),
+      buildProvenanceTags(deployedFrom)
+    )
     namePrefix: 'rsbc-dmer-${environment}'
     enabled: alertsEnabled
     alertEmailAddresses: alertEmailAddresses

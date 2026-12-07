@@ -1,7 +1,7 @@
 // subnet.bicep
 //
 // Purpose: Creates the private-endpoint subnet inside the EXISTING
-// platform-provided VNet (e.g. f11861-dev-vwan-spoke). Deployed scoped to
+// platform-provided VNet (e.g. <namespace>-dev-vwan-spoke). Deployed scoped to
 // the VNet's own resource group (which belongs to the platform team, not
 // this repository's application resource group) — see subscription.bicep.
 //
@@ -23,7 +23,7 @@
 // values — run `what-if` first, and never change delegation/NSG on a subnet
 // that is in use.
 
-@description('Name of the existing platform-provided VNet, e.g. f11861-dev-vwan-spoke.')
+@description('Name of the existing platform-provided VNet, e.g. <namespace>-dev-vwan-spoke.')
 param vnetName string
 
 @description('Name of the subnet to create, e.g. snet-rsbc-dmer-pe-dev-001.')
@@ -41,6 +41,20 @@ param delegation string = ''
 @description('Set false for a private subnet (no default outbound internet; required by the landing zone\'s enforce-subnet-private policy for new subnets). Omit (default) to leave the property unset, as the private-endpoint subnet was deployed.')
 param defaultOutboundAccess bool?
 
+@description('Service endpoints to enable, e.g. Microsoft.Storage (DEV has it on every subnet except AzureBastionSubnet). Empty (default) = none.')
+param serviceEndpoints array = []
+
+@description('Private endpoint network policies: Disabled (default, as DEV) or NetworkSecurityGroupEnabled / RouteTableEnabled / Enabled -- NSG rules only apply to private endpoints in this subnet when NSG policies are enabled.')
+@allowed([
+  'Disabled'
+  'Enabled'
+  'NetworkSecurityGroupEnabled'
+  'RouteTableEnabled'
+])
+param privateEndpointNetworkPolicies string = 'Disabled'
+
+var serviceEndpointObjects = [for service in serviceEndpoints: { service: service }]
+
 resource vnet 'Microsoft.Network/virtualNetworks@2023-11-01' existing = {
   name: vnetName
 }
@@ -51,8 +65,9 @@ resource subnet 'Microsoft.Network/virtualNetworks/subnets@2023-11-01' = {
   properties: union(
     {
       addressPrefix: addressPrefix
-      privateEndpointNetworkPolicies: 'Disabled'
+      privateEndpointNetworkPolicies: privateEndpointNetworkPolicies
     },
+    empty(serviceEndpoints) ? {} : { serviceEndpoints: serviceEndpointObjects },
     empty(networkSecurityGroupId)
       ? {}
       : {

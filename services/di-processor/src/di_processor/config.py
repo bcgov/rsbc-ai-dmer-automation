@@ -64,6 +64,18 @@ class Settings:
     ocr_concurrency:
         Tiles analyzed in parallel by the tiled OCR stage (default 8; 1 = one
         at a time).
+    not_a_dmer_check:
+        Stop a document that is not a DMER form (``NOT_A_DMER_FORM``) before OCR
+        and the LLM (``NOT_A_DMER_CHECK_ENABLED``, default on; ``false`` turns
+        it off).
+    not_a_dmer_min_confidence:
+        The custom model's document confidence a page needs to count as a DMER
+        form (``NOT_A_DMER_MIN_CONFIDENCE``, 0..1, default 0.95); below it the
+        document is ``NOT_A_DMER_FORM``.
+    doctor_signature_check:
+        Stop a DMER whose doctor_signature box is not signed (or not found)
+        as ``NO_DOCTOR_SIGNATURE``, before OCR and the LLM
+        (``DOCTOR_SIGNATURE_CHECK_ENABLED``, default on).
     """
 
     app_configuration_endpoint: str | None
@@ -82,6 +94,32 @@ class Settings:
     postgres_sslmode: str = "require"
     postgres_password: str | None = field(default=None, repr=False)
     ocr_concurrency: int = 8
+    not_a_dmer_check: bool = True
+    not_a_dmer_min_confidence: float = 0.95
+    doctor_signature_check: bool = True
+
+
+def _confidence(name: str, default: float) -> float:
+    """A 0..1 setting; unset keeps *default*. Anything else fails startup."""
+    raw = (config.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1.0
+    if not 0.0 <= value <= 1.0:
+        raise config.ConfigError(f"{name} must be a number from 0 to 1 (got {raw!r})")
+    return value
+
+
+def _flag(name: str, default: bool) -> bool:
+    """A boolean setting: ``false``/``0``/``no``/``off`` turn it off, anything
+    else non-empty turns it on, unset keeps *default*."""
+    raw = (config.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    return raw not in ("false", "0", "no", "off")
 
 
 def load_settings() -> Settings:
@@ -109,4 +147,7 @@ def load_settings() -> Settings:
         postgres_sslmode=config.get("POSTGRES_SSLMODE", "require") or "require",
         postgres_password=config.get("POSTGRES_PASSWORD") or None,
         ocr_concurrency=max(1, int(config.get("OCR_CONCURRENCY", "8") or "8")),
+        not_a_dmer_check=_flag("NOT_A_DMER_CHECK_ENABLED", True),
+        not_a_dmer_min_confidence=_confidence("NOT_A_DMER_MIN_CONFIDENCE", 0.95),
+        doctor_signature_check=_flag("DOCTOR_SIGNATURE_CHECK_ENABLED", True),
     )

@@ -1,5 +1,9 @@
 # DMER Intake Automation — Development Documentation
 
+**New to the project?** Read [end-to-end-walkthrough.md](end-to-end-walkthrough.md) first: one
+DMER from Mercury and back, every stage, database write, Mercury API call and scenario, checked
+against the code.
+
 **Start here.** This is the developer-facing implementation reference for the DMER Intake
 Automation pipeline, built from the **revised architecture**
 (`docs/architecture/DMER_Intake_Automation_Revised_Architecture.docx` and its three figures) and
@@ -171,7 +175,7 @@ reaches `DECIDED` and exactly one outbox row exists per document.
 These are answered in the architecture document and are treated as settled in every stage doc that
 implements them — don't re-litigate them without a reason:
 
-- Fallback outcome is `IN` with comment "AI could not process," written back to Mercury (I-1) —
+- Fallback outcome is `IN` with comment "Unable to AI process due to error," written back to Mercury (I-1) —
   **only** for a permanent-business failure (an un-processable DMER), never for a transient,
   processing, or unknown failure (see [ADR-0002](../architecture/decision-records/0002-dlq-fallback-decisions-gated-by-failure-category.md)).
 - AI never revises a decision after a human has reviewed it (I-2).
@@ -180,11 +184,13 @@ implements them — don't re-litigate them without a reason:
 - Cut-off precedence: clear scan wins over a newer cut-off one *if content agrees*; disagreement
   routes to manual review (I-4).
 - All-cut-off batches go to manual review with the cut-off reason surfaced (I-5).
-- Differing DMERs: process the newest, mark the older duplicate/rejected — **pending final Intake
-  confirmation** (I-6).
+- Several DMERs for a driver (I-6, replaced by the requirement of 2026-12-04): same content →
+  process the newest by Mercury's `uploadedDate`, mark the older duplicate; different content →
+  mark the older duplicate only when every version is CP, otherwise process each on its own outcome.
 - "Duplicate" maps to Mercury's `Rejected` status (I-7).
 - `Rejected` documents count toward "all documents processed" (I-8).
-- Empty `dps_date` is a reliable "not yet triaged" signal (I-9).
+- Empty `dps_date` is a reliable "not yet triaged" signal (I-9) — but completeness checks only
+  `document_status = Uploaded`, not `dps_date` (decided 2026-11-19).
 - A new DMER arriving after a batch is posted is evaluated separately, not by reopening the batch
   (I-10) — mechanics not fully specified, see [data-model.md](data-model.md#open-questions--decisions-required).
 - AI may map an unmapped driver automatically via the Mercury API (I-11).
@@ -253,9 +259,9 @@ instantiations, and CODEOWNERS.
 
 ### Mercury integration (unanswered questions from the Mercury/Dynamics platform team)
 
-- **M-1** — pre-signed URL TTL and fresh-URL-on-demand availability. Blocks whether DLQ replay works
-  by resubmission or must always re-poll Mercury. See [Ingest](stages/01-ingest.md#failure-handling)
-  and [DLQ Drain](stages/10-dlq-drain.md#pre-signed-url-replay-caveat).
+- **M-1** — *Answered:* no pre-signed URL; Ingest downloads the PDF on demand with
+  `GET dmers/{documentRecordId}/files`, so DLQ replay works by resubmission. See
+  [Ingest](stages/01-ingest.md#failure-handling).
 - **M-6** — does Mercury's POST/PUT honour an idempotency key, and what's the duplicate-submit
   behaviour? See [Post-Processing](stages/08-post-processing.md#open-questions--decisions-required).
 - **M-10** — expected concurrent load / throttling on Mercury's write APIs. Sets the Outbox
