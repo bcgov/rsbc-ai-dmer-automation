@@ -296,6 +296,7 @@ recover it, with its secrets.
 | Function App Key Vault references not Resolved | Secret missing/expired, or Key Vault DNS; check `secrets` and `reachability` |
 | `database`: "not a Microsoft Entra admin" | Re-run `--only-step core` signed in as yourself; it adds you as an admin |
 | `rules`: registered with a different file | `rules.json` changed: set a new `rules.version` (e.g. `2026-06-12.3`) in `environment.json` |
+| A what-if removes `…/Microsoft.Security/datascanners/StorageDataScanner` from a storage account's `resourceAccessRules` | Microsoft Defender for Storage (Sensitive Data Discovery) added its scanner to the account. Set `defenderForStorage.dataScannerAccess` to `true` in `environment.json` so the templates keep it; don't apply a deployment that removes it |
 | `jumpbox_vm` fails on encryption at host | Register `Microsoft.Compute/EncryptionAtHost` (pre-flight offers to) |
 | A soft-deleted Document Intelligence account blocks `core` | Pre-flight prints the recover and purge commands; choose one |
 | `az network bastion`: "Unable to connect to proxy" / "500 Internal Privoxy Error" | A proxy variable is set in the laptop shell; `unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy` |
