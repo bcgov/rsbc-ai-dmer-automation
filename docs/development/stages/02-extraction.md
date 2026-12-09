@@ -212,9 +212,32 @@ audit and for re-running a later sub-step without repeating earlier ones. Built 
   and will dead-letter a perfectly good document during a busy period.
 - An unreadable or malformed PDF is **poison**: dead-letter it explicitly with a reason rather than
   retrying five times.
-- **Renew the Service Bus lock while extraction runs**, or a slow document will be redelivered
-  while it is still being processed (lock duration on `dmer-raw` is 5 minutes; extraction can take
-  minutes).
+- **The Service Bus lock is renewed while extraction runs**, so a slow document is not redelivered
+  while it is still being processed. `main.run` gives each message its own `AutoLockRenewer` and
+  closes it as soon as handling ends, successful or not. The lock duration on `dmer-raw` is
+  5 minutes (the Service Bus maximum); extraction typically takes 3 minutes at `OCR_CONCURRENCY` 2
+  and has taken over 15. Renewal stops when handling ends, when the worker dies, or after
+  `MAX_LOCK_RENEWAL_SECONDS` (default 1800 = 30 minutes, so a hung worker can't hold a DMER
+  forever). A message left unsettled (for example, the idempotency store was unavailable) then has
+  its lock lapse and is redelivered within 5 minutes, as before renewal existed. Logged warnings:
+  `message lock renewal stopped; the message will be redelivered` (a renewal failed) and
+  `message handling outlasted the lock renewal cap; it may have been redelivered`.
+- **Graceful shutdown.** Container Apps removes replicas on scale-in (KEDA lowers the count as
+  `dmer-raw` drains, and Kubernetes picks which replica goes without knowing which are busy), on a
+  new revision and during maintenance: it sends SIGTERM, then kills the replica after
+  `terminationGracePeriodSeconds` (set to 600, the Consumption maximum, by
+  `diProcessorTerminationGracePeriodSeconds` in `main.bicep`; the platform default is 30). On
+  SIGTERM the loop stops taking messages, finishes the DMER in hand (its lock renewed meanwhile),
+  and exits; a message received after SIGTERM is abandoned at once so another replica takes it.
+  The loop receives one message per call with a 5-second wait, so an idle replica exits within
+  5 seconds. Before this, SIGTERM was ignored (the process is PID 1, which ignores signals it has
+  no handler for), the replica was killed 30 seconds later mid-DMER, and the message waited out its
+  5-minute lock (seen in PROD on the first run: 4 runs `ABANDONED`, 2 DMERs about 13 minutes late).
+- **Scale rule.** KEDA runs one replica per `diProcessorScaleMessageCount` active `dmer-raw`
+  messages (default 1, up to `diProcessorMaxReplicas`). Service Bus counts a locked, in-progress
+  message as active, so with 1 the replica count follows the DMERs waiting plus in progress and
+  replicas are only removed once there is less work. The earlier value of 5 assumed five DMERs per
+  replica; as the queue drained it scaled from 10 replicas to 2 while several were still extracting.
 
 ### Failure codes
 

@@ -182,6 +182,15 @@ param diProcessorMaxReplicas int = 10
 @minValue(0)
 param diProcessorOcrConcurrency int = 0
 
+@description('Seconds a di-processor replica being removed (scale-in, new revision) gets after SIGTERM to finish the DMER in hand before it is killed. A DMER takes ~3-4 minutes, so the Consumption maximum (600) is the default; the platform default (30) cut DMERs off mid-extraction.')
+@minValue(0)
+@maxValue(600)
+param diProcessorTerminationGracePeriodSeconds int = 600
+
+@description('KEDA target for di-processor: one replica per this many dmer-raw active messages. A replica extracts one DMER at a time, so 1 (default) gives one replica per DMER waiting or in progress (Service Bus counts locked, in-progress messages as active). A higher value scaled in while replicas were still extracting and cut DMERs off.')
+@minValue(1)
+param diProcessorScaleMessageCount int = 1
+
 @description('Optional container registry login server for image pull via the di-processor Managed Identity (e.g. myacr.azurecr.io). Empty = public image / no registry auth.')
 param containerRegistryServer string = ''
 
@@ -456,8 +465,10 @@ module diProcessorContainerApp 'modules/compute/container-app.bicep' = if (deplo
     serviceBusNamespaceFqdn: serviceBusNamespace.outputs.fullyQualifiedNamespace
     // di-processor consumes dmer-raw (migrated from raw-dmer-queue).
     scaleQueueName: 'dmer-raw'
+    scaleMessageCount: diProcessorScaleMessageCount
     minReplicas: diProcessorMinReplicas
     maxReplicas: diProcessorMaxReplicas
+    terminationGracePeriodSeconds: diProcessorTerminationGracePeriodSeconds
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
     environmentVariables: diProcessorEnvironmentVariables
     openAiApiKeySecretUri: openAiApiKeySecretUri

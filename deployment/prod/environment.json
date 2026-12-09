@@ -70,11 +70,11 @@
       "name": "crrsbcdmersharedtools001",
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
-    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.15",
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.16",
     "diProcessorMinReplicas": 0,
-    "_throughput": "Throughput is capped by Document Intelligence's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls of ~2 s, so DI calls/s ~ maxReplicas x ocrConcurrency / 2. PROD 10 x 2 ~ 10/s (about 185 DMERs/hour). ocrConcurrency 0 = the code default (8).",
-    "diProcessorMaxReplicas": 10,
-    "diProcessorOcrConcurrency": 2
+    "_throughput": "Throughput is capped by Document Intelligence's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls of ~2 s, so DI calls/s ~ maxReplicas x ocrConcurrency / 2. PROD 3 x 5 ~ 7.5/s (about 115 DMERs/hour: higher concurrency shortens only the OCR part of each DMER). ocrConcurrency 0 = the code default (8).",
+    "diProcessorMaxReplicas": 3,
+    "diProcessorOcrConcurrency": 5
   },
   "openAi": {
     "deployment": "gpt-5.1",

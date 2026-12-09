@@ -39,6 +39,7 @@ def _set_required(monkeypatch):
         "NOT_A_DMER_CHECK_ENABLED",
         "NOT_A_DMER_MIN_CONFIDENCE",
         "DOCTOR_SIGNATURE_CHECK_ENABLED",
+        "MAX_LOCK_RENEWAL_SECONDS",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -178,3 +179,15 @@ def test_doctor_signature_check_flag_from_env(monkeypatch, raw, expected):
     monkeypatch.setenv("DOCTOR_SIGNATURE_CHECK_ENABLED", raw)
 
     assert load_settings().doctor_signature_check is expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("", 1800), ("900", 900), ("3600", 3600), ("10", 60)]
+)
+def test_max_lock_renewal_seconds_from_env(monkeypatch, raw, expected):
+    """GIVEN MAX_LOCK_RENEWAL_SECONDS WHEN load_settings THEN it is used (default
+    30 minutes), never below 60."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("MAX_LOCK_RENEWAL_SECONDS", raw)
+
+    assert load_settings().max_lock_renewal_seconds == expected

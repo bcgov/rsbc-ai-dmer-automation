@@ -76,6 +76,12 @@ class Settings:
         Stop a DMER whose doctor_signature box is not signed (or not found)
         as ``NO_DOCTOR_SIGNATURE``, before OCR and the LLM
         (``DOCTOR_SIGNATURE_CHECK_ENABLED``, default on).
+    max_lock_renewal_seconds:
+        How long the ``dmer-raw`` message lock is kept renewed while one DMER is
+        processed (``MAX_LOCK_RENEWAL_SECONDS``, default 1800 = 30 minutes,
+        never below 60).
+        Past it the lock lapses and Service Bus redelivers the message, so a
+        hung worker cannot hold a DMER forever.
     """
 
     app_configuration_endpoint: str | None
@@ -97,6 +103,7 @@ class Settings:
     not_a_dmer_check: bool = True
     not_a_dmer_min_confidence: float = 0.95
     doctor_signature_check: bool = True
+    max_lock_renewal_seconds: int = 1800
 
 
 def _confidence(name: str, default: float) -> float:
@@ -150,4 +157,7 @@ def load_settings() -> Settings:
         not_a_dmer_check=_flag("NOT_A_DMER_CHECK_ENABLED", True),
         not_a_dmer_min_confidence=_confidence("NOT_A_DMER_MIN_CONFIDENCE", 0.95),
         doctor_signature_check=_flag("DOCTOR_SIGNATURE_CHECK_ENABLED", True),
+        max_lock_renewal_seconds=max(
+            60, int(config.get("MAX_LOCK_RENEWAL_SECONDS", "1800") or "1800")
+        ),
     )

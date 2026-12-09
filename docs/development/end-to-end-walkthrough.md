@@ -100,7 +100,7 @@ is not processing: it's what makes sure nothing is lost.
 | Queue | Producer → consumer | Notes |
 |---|---|---|
 | `dmer-ingest` | Page Poller → Ingest Function | Duplicate detection on (5 min window), `MessageId = document_guid` |
-| `dmer-raw` | Ingest Function → di-processor | Lock 5 min (**no lock renewal yet**), max delivery 5 |
+| `dmer-raw` | Ingest Function → di-processor | Lock 5 min, renewed while extraction runs (up to 30 min), max delivery 5 |
 | `dmer-extracted` | di-processor → workflow-orchestrator | `MessageId = uuid5("dmer-extracted:<document_id>")` |
 | `driver-decision` | workflow-orchestrator (and sweeper, re-checks) → driver-orchestrator | **Sessions**, `SessionId = driver_key` |
 
@@ -886,8 +886,7 @@ The code is right; these stage docs are behind it:
   manual-review route (S10) also queue fallback outcomes; only the gateway writes a FALLBACK
   `dmer_decision`; the DLQ fallback key is `<document_id>:FALLBACK:UPDATE_OUTCOME`.
 - **Extraction** (02): OCR is `prebuilt-read` over the whole cropped page (not region-targeted
-  `prebuilt-ocr`); `exam_date`, `physician_name`, `confidence_avg` are not written;
-  there is no Service Bus lock renewal.
+  `prebuilt-ocr`); `exam_date`, `physician_name`, `confidence_avg` are not written.
 - **Ingest** (01): `dps_date` is never written; the checkpoint is an upsert of the poll time.
 - **Message bodies** are camelCase on the wire (docs show snake_case).
 - **Env var names** in several stage docs are stale — use [§14](#14-configuration-cheat-sheet).
@@ -902,7 +901,8 @@ The code is right; these stage docs are behind it:
 | Daily reconciliation reads the claim-based `GET Dmers` | It can't see claimed records — needs a "get DMER by id" or non-claiming read from Mercury | Open with Mercury |
 | `page_count` was never written | The attached-report rule (> 2 pages → IN) never fired | **Fixed 2026-11-23** (page count recorded). Still a heuristic: a 2-page fax of form + report (no instruction page) isn't caught, and form + instructions + cover sheet is flagged — recognising the instruction page would fix both |
 | An invalid licence on a Mercury-supplied driver at Ingest raised before the claim | That page was re-read and failed every tick | **Fixed 2026-11-23** — treated as no driver (S18) |
-| No lock renewal on `dmer-raw` | An extraction over 5 min can lose its lock (compare-and-set keeps it correct) | Open |
+| di-processor replicas removed mid-DMER by scale-in (SIGTERM ignored, 30 s grace) | The DMER was cut off and redelivered after its 5-minute lock; the old run shows `ABANDONED` (PROD first run: 4 runs, 2 DMERs ~13 min late) | **Fixed** — graceful shutdown on SIGTERM + 600 s termination grace period, and the KEDA scale rule set to one replica per active message instead of five ([02-extraction](stages/02-extraction.md#failure-handling)) |
+| No lock renewal on `dmer-raw` | An extraction over 5 min lost its lock and was redelivered mid-run (compare-and-set kept it correct; seen in PROD: 2 of 40 DMERs on the first run) | **Fixed** — the lock is renewed while extraction runs (`MAX_LOCK_RENEWAL_SECONDS`, default 30 min) |
 | Non-DMER records stayed InProgress in Mercury | Nobody was told to handle them | **Fixed 2026-11-23** — sent back as Error (S16) |
 | `add_case` 409s ("different driver" vs "already has a case") can't be told apart | "already has a case" shows as a failed write and a misleading note | Asked Mercury |
 | Idempotency of Mercury writes (M-6) | The publisher retries after timeouts | Asked Mercury |
