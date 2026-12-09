@@ -99,19 +99,26 @@ class FakeBlobService:
 
 
 class FakeSbReceiver:
-    """Iterable Service Bus receiver over a fixed set of messages.
+    """Service Bus receiver over a fixed set of messages.
 
-    Records settlement so the test can assert complete vs dead-letter.
+    ``receive_messages`` hands them out one per call; once they are gone it
+    calls ``on_empty`` (``_build_app`` points it at the app's stop flag, so
+    ``run`` returns as it would on SIGTERM) and returns nothing. Records
+    settlement so the test can assert complete vs dead-letter.
     """
 
     def __init__(self, messages: list[Any]) -> None:
-        self._messages = messages
+        self._messages = list(messages)
         self.completed: list[Any] = []
         self.dead_lettered: list[tuple[Any, str | None]] = []
         self.abandoned: list[Any] = []
+        self.on_empty = lambda: None
 
-    def __iter__(self):
-        return iter(self._messages)
+    def receive_messages(self, *, max_message_count=None, max_wait_time=None):
+        if not self._messages:
+            self.on_empty()
+            return []
+        return [self._messages.pop(0)]
 
     def complete_message(self, message: Any) -> None:
         self.completed.append(message)
@@ -367,7 +374,7 @@ def _build_app(
             },
         )(),
     )
-    return build_application(
+    app = build_application(
         settings,
         blob=blob,
         di_custom=di,
@@ -380,6 +387,8 @@ def _build_app(
         publisher=ServiceBusPublisher(sender),
         receiver=receiver,
     )
+    receiver.on_empty = app.stop_requested.set
+    return app
 
 
 def _envelope(blob_url: str, **over) -> dict[str, Any]:

@@ -129,7 +129,7 @@ Behaviour under failure:
 | Crash after `COMPLETED`, before the message is completed | The redelivery sees `DUPLICATE` and completes it without running the handler |
 | Duplicate Service Bus delivery | `DUPLICATE` — suppressed durably, across restarts and replicas |
 | Two replicas receive the same message | Only after a lock expiry; exactly one claims it, the other abandons it |
-| A long run outlives its lease (no lock renewal yet) | A second worker can take the claim over and run concurrently; the status compare-and-set lets exactly one finish, at the cost of repeated DI/LLM calls. Renewing the lease with the lock would remove this |
+| A long run outlives its lease | Harmless while the message lock is renewed: the message isn't redelivered, so no other worker asks for the claim. Only if renewal stops (failure, or past `MAX_LOCK_RENEWAL_SECONDS`) can a redelivery take the expired claim over and run concurrently; the status compare-and-set then lets exactly one finish, at the cost of repeated DI/LLM calls |
 
 **Guarantee:** at-least-once handling with **effectively-once side effects** where the handler is
 idempotent. This is **not** exactly-once: a handler can still run twice in the rows above, so

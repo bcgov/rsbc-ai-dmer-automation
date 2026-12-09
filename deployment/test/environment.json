@@ -74,10 +74,10 @@
       "name": "crrsbcdmersharedtools001",
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
-    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.15",
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.16",
     "diProcessorMinReplicas": 0,
-    "diProcessorMaxReplicas": 10,
-    "diProcessorOcrConcurrency": 0
+    "diProcessorMaxReplicas": 3,
+    "diProcessorOcrConcurrency": 5
   },
   "openAi": {
     "deployment": "gpt-5.1",

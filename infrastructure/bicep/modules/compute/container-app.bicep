@@ -63,6 +63,11 @@ param minReplicas int = 1
 @minValue(1)
 param maxReplicas int = 10
 
+@description('Seconds a replica being removed (scale-in, new revision, maintenance) gets between SIGTERM and being killed, to finish the message in hand. Consumption allows up to 600; the platform default is 30.')
+@minValue(0)
+@maxValue(600)
+param terminationGracePeriodSeconds int = 30
+
 @description('Optional Key Vault secret URI for the external Azure OpenAI API key (the one documented Managed-Identity exception). Empty = not wired here.')
 param openAiApiKeySecretUri string = ''
 
@@ -156,6 +161,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-01-01' = {
       }
     }
     template: {
+      terminationGracePeriodSeconds: terminationGracePeriodSeconds
       containers: [
         {
           name: 'di-processor'
