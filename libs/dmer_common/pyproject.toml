@@ -16,7 +16,7 @@ dependencies = [
     # import ("requires that the Python 'greenlet' library is installed").
     "SQLAlchemy[asyncio]>=2.0,<3",
     "asyncpg>=0.29",
-    "python-dateutil>=2.8,<3",
+    "python-dateutil>=2.8,<5",
     # zoneinfo's time-zone database where the OS has none (Windows): Mercury's
     # receivedDate has no offset and is read in a configured zone.
     "tzdata",
