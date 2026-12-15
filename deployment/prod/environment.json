@@ -72,7 +72,7 @@
       "name": "crrsbcdmersharedtools001",
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
-    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.16",
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.17",
     "diProcessorMinReplicas": 0,
     "_throughput": "Throughput is capped by each Document Intelligence account's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls, and one replica averages ~1 call/s (bursts of ~ocrConcurrency / 2 s while it OCRs). Measured 2026-12-11: ~28 DMERs/hour per replica. diProcessorShards apps (each OCRing against its own account, all on dmer-raw) x diProcessorMaxReplicas each: 3 x 5 = 15 replicas ~ 420 DMERs/hour, ~10,000/day, ~5 calls/s per account. Held at 5 by the AI Hub's GPT-5.1 quota of 300,000 tokens/minute (~42,000 tokens per DMER, so ~295,000/minute at 15 replicas; 18 would need ~350,000): raise diProcessorMaxReplicas only with a larger quota. ocrConcurrency 0 = the code default (8).",
     "diProcessorShards": 3,

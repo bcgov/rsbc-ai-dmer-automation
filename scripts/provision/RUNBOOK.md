@@ -293,8 +293,8 @@ they share the queue.
 - **Per app:** `diProcessorMinReplicas` and `diProcessorMaxReplicas` apply to each app. PROD: 3
   shards × 5 replicas is 15 replicas, about 10,000 DMERs a day.
 - **Needs an image with `DOC_INTELLIGENCE_CUSTOM_ENDPOINT`.** An older image ignores the setting,
-  and the extra apps' custom-model call fails on their own accounts. Set `diProcessorImage` to a
-  tag built from the commit that adds the setting.
+  and the extra apps' custom-model call fails on their own accounts. That is `di-processor:0.1.17`
+  or later; `0.1.16` and earlier don't have it.
 
 **Before you apply** (PROD: a person runs every step and types `apply` after the what-if):
 1. **Check capacity:**
@@ -311,10 +311,13 @@ they share the queue.
      need about 295,000 tokens a minute, against a PROD quota of 300,000. Raise
      `diProcessorMaxReplicas` only after the quota is raised (18 replicas need about 350,000);
    - the load agreed with the Mercury team.
-3. **Set the image first.** Once `di_processor` has been run, the `core` step deploys the
+3. **Push the image first.** Once `di_processor` has been run, the `core` step deploys the
    container apps too. So `core` creates the extra apps, and moves the first app to
-   `diProcessorImage`, in the same deployment as the new accounts. Push the new image and set its
-   tag in `environment.json` before running `core`.
+   `diProcessorImage`, in the same deployment as the new accounts. `environment.json` already
+   names `di-processor:0.1.17`: build it from the merged commit and push it to the registry
+   (`docs/deployment/deployment-guide.md`, "Build and push the image") **before** the first
+   environment is deployed. If the tag isn't in the registry, the existing app's new revision
+   fails to pull (its current revision keeps running) and the extra apps never start.
 4. **Deploy with an empty queue.** Keep intake off and wait until `dmer-raw` has no active
    messages. An app at 0 replicas starts only when a message arrives. The platform adds each new
    account's private DNS record some time after its private endpoint (`reachability` waits up to
