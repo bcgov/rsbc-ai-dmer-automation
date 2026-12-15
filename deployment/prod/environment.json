@@ -8,7 +8,8 @@
   "_skus": [
     "SKUs and scaling are DEV's and TEST's (decided 2026-12-01), including di-processor scaling to zero (diProcessorMinReplicas 0).",
     "Differences from TEST: own AI Hub PROD gateway and Mercury PROD URLs, CanNotDelete locks on (locks.enabled).",
-    "Options for later, not applied: Postgres General Purpose with zone-redundant HA, longer and geo-redundant backup (geo-redundancy can only be set when the server is created), autoGrow Enabled; Standard_ZRS storage with blob soft delete; zone-redundant Container Apps; di-processor min 1 replica."
+    "Differs from TEST since 2026-12-15: Postgres General Purpose Standard_D2s_v3 (postgres._sku).",
+    "Options for later, not applied: Postgres zone-redundant HA, longer and geo-redundant backup (geo-redundancy can only be set when the server is created), autoGrow Enabled; Standard_ZRS storage with blob soft delete; zone-redundant Container Apps; di-processor min 1 replica."
   ],
   "environment": "prod",
   "_keptOutOfRepo": "Not stored here (the repo is public): provision.sh looks up the subscription IDs from their names (<namespace>-<env> / <namespace>-tools) and takes the Mercury adapter root and AI Hub endpoint from MERCURY_BASE_URL and AI_HUB_ENDPOINT; the address ranges and the jump box admin name likewise (see network._addressRanges, jumpbox._adminUsername). Each is taken from the environment variable, else from .provision/<env>.values, else asked for once.",
@@ -54,8 +55,9 @@
   },
   "postgres": {
     "passwordAuthEnabled": false,
-    "skuName": "Standard_B2s",
-    "skuTier": "Burstable",
+    "_sku": "General Purpose Standard_D2s_v3 (2 vCores, 8 GiB, no CPU-credit throttling) for production and the 150,000-DMER ramp-up: Burstable B2s (4 GiB) peaked at 62% memory and 22% CPU at ~115 DMERs/hour (8-14 Dec 2026), and the shards run ~4x that. Changing the size restarts the server (a few minutes): deploy it with intake off. High availability stays Disabled.",
+    "skuName": "Standard_D2s_v3",
+    "skuTier": "GeneralPurpose",
     "storageSizeGB": 32,
     "autoGrow": "Disabled",
     "backupRetentionDays": 7,

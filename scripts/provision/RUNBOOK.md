@@ -301,10 +301,13 @@ they share the queue.
    - the private-endpoint subnet has a free address per new account;
    - the Container Apps environment and its subnet can run every app's maximum replicas at once
      (shards × `diProcessorMaxReplicas`);
-   - Postgres has the connections for them.
+   - Postgres has the connections for them;
+   - Postgres is sized for the load: PROD's `postgres` is General Purpose `Standard_D2s_v3`
+     (2 vCores, 8 GiB, no CPU credits to run out). If the server is still Burstable `Standard_B2s`,
+     `core` resizes it, and the server **restarts** for a few minutes. That is one more reason to
+     deploy with intake off.
 2. **Check the downstream quotas:** the AI Hub's GPT-5.1 tokens-per-minute quota (about 350,000
    tokens a minute at 12,000 DMERs a day), and the load agreed with the Mercury team.
-
 3. **Set the image first.** Once `di_processor` has been run, the `core` step deploys the
    container apps too. So `core` creates the extra apps, and moves the first app to
    `diProcessorImage`, in the same deployment as the new accounts. Push the new image and set its
@@ -312,8 +315,8 @@ they share the queue.
 4. **Deploy with an empty queue.** Keep intake off and wait until `dmer-raw` has no active
    messages. An app at 0 replicas starts only when a message arrives. The platform adds each new
    account's private DNS record some time after its private endpoint (`reachability` waits up to
-   30 minutes). A message handled
-   before that record exists fails its OCR calls and goes to the dead-letter queue.
+   30 minutes). A message handled before that record exists fails its OCR calls and goes to the
+   dead-letter queue.
 
 **Then run:**
 ```bash
