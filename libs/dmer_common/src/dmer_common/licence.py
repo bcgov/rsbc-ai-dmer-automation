@@ -11,10 +11,14 @@ stored with a leading ``0`` in backend systems. The canonical form is therefore
 **8 digits**, zero-padding a 7-digit number, so ``1234567`` and ``01234567`` are
 the same driver.
 
-Only separators (whitespace, hyphens, dots, and similar punctuation — noise a
-fax/OCR read or a keyed-in value can carry) are stripped. Letters are never
-coerced (no ``O`` -> ``0`` guessing): a mis-corrected licence would attach a
-document to the wrong driver, which is worse than no licence at all.
+Only separators (whitespace, hyphens, dots, colons, ``#`` and similar
+punctuation — noise a fax/OCR read or a keyed-in value can carry) are
+stripped, plus a leading ``DL`` label (``DL``, ``DL#``, ``DL No.``,
+``DL Number``) when a separator follows it: Document Intelligence can read the
+form's printed label with the number, e.g. ``DL#:01234567``. Letters are never
+coerced (no ``O`` -> ``0`` guessing), and any other letters make the value
+invalid: a mis-corrected licence would attach a document to the wrong driver,
+which is worse than no licence at all.
 
 **``00000000`` is not a licence.** Mercury files a DMER its own systems
 couldn't map to a driver under a placeholder driver whose licence is
@@ -38,20 +42,30 @@ PLACEHOLDER_LICENCE: Final = "00000000"
 _VALID_LENGTHS: Final = frozenset({7, 8})
 # Separators a physical-card read or keyed-in value may carry; anything else
 # (letters, symbols) makes the value invalid rather than being silently dropped.
-_SEPARATORS = re.compile(r"[\s\-._/]+")
+_SEPARATORS = re.compile(r"[\s\-._/:#]+")
+# The form's printed label, read along with the number ("DL#:01234567"): DL,
+# optionally then #, No, No. or Number, and only when a separator follows, so
+# letters run into digits ("DL01234567") stay invalid.
+_LABEL = re.compile(r"^\s*DL(?:\s*(?:#|No\.?|Number))?(?=[\s\-._/:#])", re.IGNORECASE)
 _DIGITS = re.compile(r"\d+")
+
+
+def _digits_only(raw: str) -> str:
+    """``raw`` without a leading DL label and without separators."""
+    return _SEPARATORS.sub("", _LABEL.sub("", raw, count=1))
 
 
 def normalize_licence(raw: str | None) -> str | None:
     """Return the canonical 8-digit licence number, or None if ``raw`` is invalid.
 
-    Invalid means: empty, containing anything other than digits and separators,
-    not 7 or 8 digits long once separators are removed, or Mercury's placeholder
-    ``00000000`` (:data:`PLACEHOLDER_LICENCE`) once canonical.
+    Invalid means: empty, containing anything other than digits and separators
+    (after a leading ``DL`` label is removed), not 7 or 8 digits long once
+    separators are removed, or Mercury's placeholder ``00000000``
+    (:data:`PLACEHOLDER_LICENCE`) once canonical.
     """
     if raw is None:
         return None
-    digits = _SEPARATORS.sub("", raw)
+    digits = _digits_only(raw)
     if not _DIGITS.fullmatch(digits) or len(digits) not in _VALID_LENGTHS:
         return None
     canonical = digits.zfill(CANONICAL_LENGTH)
@@ -60,6 +74,6 @@ def normalize_licence(raw: str | None) -> str | None:
 
 def is_placeholder_licence(raw: str | None) -> bool:
     """True for Mercury's placeholder licence ``00000000``
-    (:data:`PLACEHOLDER_LICENCE`; separators ignored): the DMER isn't mapped
-    to a driver in Mercury."""
-    return _SEPARATORS.sub("", raw or "") == PLACEHOLDER_LICENCE
+    (:data:`PLACEHOLDER_LICENCE`; separators and a DL label ignored, as in
+    :func:`normalize_licence`): the DMER isn't mapped to a driver in Mercury."""
+    return _digits_only(raw or "") == PLACEHOLDER_LICENCE
