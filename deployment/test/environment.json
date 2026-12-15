@@ -74,8 +74,10 @@
       "name": "crrsbcdmersharedtools001",
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
-    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.16",
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.17",
     "diProcessorMinReplicas": 0,
+    "_shards": "2 shards in TEST to try the PROD layout (scripts/provision/RUNBOOK.md, di-processor shards): a second app ca-rsbc-dmer-di-proc2-test-001 OCRing against its own account di-rsbc-dmer-ocr2-test-001, the custom model staying on the shared account. Needs a diProcessorImage with DOC_INTELLIGENCE_CUSTOM_ENDPOINT: 0.1.17 or later, pushed to the registry before the core step.",
+    "diProcessorShards": 2,
     "diProcessorMaxReplicas": 3,
     "diProcessorOcrConcurrency": 5
   },

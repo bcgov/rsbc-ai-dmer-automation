@@ -55,6 +55,11 @@ func environmentIds(env object, namespace string) object => {
   postgresId: appResourceId(env, 'Microsoft.DBforPostgreSQL/flexibleServers', resourceName('psql', 'shared', env.environment, env.instance))
   documentIntelligenceName: resourceName('di', 'shared', env.environment, env.instance)
   documentIntelligenceId: appResourceId(env, 'Microsoft.CognitiveServices/accounts', resourceName('di', 'shared', env.environment, env.instance))
+  // The extra di-processor shards' OCR accounts (main.bicep diProcessorShards).
+  documentIntelligenceShardIds: map(
+    range(2, (env.containerApps.?diProcessorShards ?? 1) - 1),
+    shard => appResourceId(env, 'Microsoft.CognitiveServices/accounts', resourceName('di', 'ocr${shard}', env.environment, env.instance))
+  )
   diProcessorIdentityName: resourceName('id', 'di-processor', env.environment, env.instance)
   // Monitoring and Container Apps.
   logAnalyticsName: resourceName('log', 'shared', env.environment, env.instance)

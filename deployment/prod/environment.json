@@ -8,7 +8,8 @@
   "_skus": [
     "SKUs and scaling are DEV's and TEST's (decided 2026-12-01), including di-processor scaling to zero (diProcessorMinReplicas 0).",
     "Differences from TEST: own AI Hub PROD gateway and Mercury PROD URLs, CanNotDelete locks on (locks.enabled).",
-    "Options for later, not applied: Postgres General Purpose with zone-redundant HA, longer and geo-redundant backup (geo-redundancy can only be set when the server is created), autoGrow Enabled; Standard_ZRS storage with blob soft delete; zone-redundant Container Apps; di-processor min 1 replica."
+    "Differs from TEST since 2026-12-15: Postgres General Purpose Standard_D2s_v3 (postgres._sku).",
+    "Options for later, not applied: Postgres zone-redundant HA, longer and geo-redundant backup (geo-redundancy can only be set when the server is created), autoGrow Enabled; Standard_ZRS storage with blob soft delete; zone-redundant Container Apps; di-processor min 1 replica."
   ],
   "environment": "prod",
   "_keptOutOfRepo": "Not stored here (the repo is public): provision.sh looks up the subscription IDs from their names (<namespace>-<env> / <namespace>-tools) and takes the Mercury adapter root and AI Hub endpoint from MERCURY_BASE_URL and AI_HUB_ENDPOINT; the address ranges and the jump box admin name likewise (see network._addressRanges, jumpbox._adminUsername). Each is taken from the environment variable, else from .provision/<env>.values, else asked for once.",
@@ -54,8 +55,9 @@
   },
   "postgres": {
     "passwordAuthEnabled": false,
-    "skuName": "Standard_B2s",
-    "skuTier": "Burstable",
+    "_sku": "General Purpose Standard_D2s_v3 (2 vCores, 8 GiB, no CPU-credit throttling) for production and the 150,000-DMER ramp-up: Burstable B2s (4 GiB) peaked at 62% memory and 22% CPU at ~115 DMERs/hour (8-14 Dec 2026), and the shards run ~4x that. Changing the size restarts the server (a few minutes): deploy it with intake off. High availability stays Disabled.",
+    "skuName": "Standard_D2s_v3",
+    "skuTier": "GeneralPurpose",
     "storageSizeGB": 32,
     "autoGrow": "Disabled",
     "backupRetentionDays": 7,
@@ -70,10 +72,11 @@
       "name": "crrsbcdmersharedtools001",
       "server": "crrsbcdmersharedtools001.azurecr.io"
     },
-    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.16",
+    "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.17",
     "diProcessorMinReplicas": 0,
-    "_throughput": "Throughput is capped by Document Intelligence's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls of ~2 s, so DI calls/s ~ maxReplicas x ocrConcurrency / 2. PROD 3 x 5 ~ 7.5/s (about 115 DMERs/hour: higher concurrency shortens only the OCR part of each DMER). ocrConcurrency 0 = the code default (8).",
-    "diProcessorMaxReplicas": 3,
+    "_throughput": "Throughput is capped by each Document Intelligence account's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls, and one replica averages ~1 call/s (bursts of ~ocrConcurrency / 2 s while it OCRs). Measured 2026-12-11: ~28 DMERs/hour per replica. diProcessorShards apps (each OCRing against its own account, all on dmer-raw) x diProcessorMaxReplicas each: 3 x 5 = 15 replicas ~ 420 DMERs/hour, ~10,000/day, ~5 calls/s per account. Held at 5 by the AI Hub's GPT-5.1 quota of 300,000 tokens/minute (~42,000 tokens per DMER, so ~295,000/minute at 15 replicas; 18 would need ~350,000): raise diProcessorMaxReplicas only with a larger quota. ocrConcurrency 0 = the code default (8).",
+    "diProcessorShards": 3,
+    "diProcessorMaxReplicas": 5,
     "diProcessorOcrConcurrency": 5
   },
   "openAi": {

@@ -210,6 +210,12 @@ class _Poller:
     def __init__(self, result: Any) -> None:
         self._result = result
 
+    def wait(self, timeout: float | None = None) -> None:
+        return None
+
+    def done(self) -> bool:
+        return True
+
     def result(self) -> Any:
         return self._result
 

@@ -96,7 +96,7 @@ Mercury returns no driver object.
 | Column | Type | Notes |
 |---|---|---|
 | `driver_key` | uuid PK | Internal identifier. **Never put the licence number on a queue message** — use `driver_key` (security requirement, §9.2). |
-| `licence_number` | text, **UNIQUE** | Canonical 8-digit form before the uniqueness check: BC licences are digits only, 7 or 8 long (8-digit since July 2023); separators stripped, 7-digit numbers zero-padded to 8, anything else invalid. One shared normalizer — `dmer_common.licence.normalize_licence` — for Ingest and Extraction. |
+| `licence_number` | text, **UNIQUE** | Canonical 8-digit form before the uniqueness check: BC licences are digits only, 7 or 8 long (8-digit since July 2023); separators stripped, and around the number a leading `DL` / `DL#` / `DL No.` label and `:` / `#` too (a `:` or `#` between digits stays invalid); 7-digit numbers zero-padded to 8, anything else invalid (letters are never turned into digits). One shared normalizer — `dmer_common.licence.normalize_licence` — for Ingest and Extraction. |
 | `mercury_driver_id` | text, nullable | |
 | `first_name` / `last_name` | text | |
 | `last_synced_at` | timestamptz | |

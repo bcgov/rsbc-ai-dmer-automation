@@ -410,7 +410,7 @@ def main() -> None:  # pragma: no cover - thin production wiring
         settings,
         blob=BlobClient(settings.blob_account_url, credential=credential),
         di_custom=DocumentIntelligenceClient(
-            settings.doc_intelligence_endpoint, credential=credential
+            settings.custom_model_endpoint, credential=credential
         ),
         di_ocr=DocumentIntelligenceClient(
             settings.doc_intelligence_endpoint, credential=credential

@@ -49,6 +49,9 @@ param postgresServerId string
 @minLength(1)
 param documentIntelligenceId string
 
+@description('Resource IDs of the extra di-processor shards\' Document Intelligence accounts (main.bicep diProcessorShards); empty with one shard.')
+param documentIntelligenceShardIds array = []
+
 @description('Active messages on one queue, averaged over 30 minutes, that count as a stalled stage.')
 param queueBacklogThreshold int = 500
 
@@ -93,6 +96,7 @@ module alerts 'modules/monitor/alerts.bicep' = {
     serviceBusNamespaceId: serviceBusNamespaceId
     postgresServerId: postgresServerId
     documentIntelligenceId: documentIntelligenceId
+    documentIntelligenceShardIds: documentIntelligenceShardIds
     queueBacklogThreshold: queueBacklogThreshold
     manualReviewDailyThreshold: manualReviewDailyThreshold
     fallbackDailyThreshold: fallbackDailyThreshold

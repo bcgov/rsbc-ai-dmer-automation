@@ -7,25 +7,43 @@ failure, and circuit-breaker rejection.
 from __future__ import annotations
 
 import pytest
-from dmer_common.doc_intelligence import DIResult, DocumentIntelligenceClient
+from dmer_common.doc_intelligence import (
+    DIAnalyzeTimeoutError,
+    DIResult,
+    DocumentIntelligenceClient,
+)
 from dmer_common.retry import CircuitBreaker, CircuitOpenError
 
 
 class _FakePoller:
-    def __init__(self, result) -> None:
+    def __init__(self, result, *, finishes: bool = True) -> None:
         self._result = result
+        self._finishes = finishes
+        self.wait_timeouts: list = []
+
+    def wait(self, timeout=None):
+        self.wait_timeouts.append(timeout)
+
+    def done(self):
+        return self._finishes
 
     def result(self):
+        if not self._finishes:
+            raise AssertionError("result() must not be called on an unfinished poller")
         return self._result
 
 
 class _FakeSdkClient:
     """Mock DI SDK client capturing calls and returning a canned AnalyzeResult."""
 
-    def __init__(self, result_dict, *, fail_times: int = 0) -> None:
+    def __init__(
+        self, result_dict, *, fail_times: int = 0, hang_times: int = 0
+    ) -> None:
         self._result_dict = result_dict
         self._fail_times = fail_times
+        self._hang_times = hang_times
         self.calls: list[dict] = []
+        self.pollers: list[_FakePoller] = []
 
     def begin_analyze_document(self, **kwargs):
         self.calls.append(kwargs)
@@ -40,7 +58,11 @@ class _FakeSdkClient:
             def as_dict(self):
                 return self._d
 
-        return _FakePoller(_Result(self._result_dict))
+        finishes = self._hang_times <= 0
+        self._hang_times -= 1
+        poller = _FakePoller(_Result(self._result_dict), finishes=finishes)
+        self.pollers.append(poller)
+        return poller
 
 
 def test_analyze_normalizes_sdk_result():
@@ -84,6 +106,39 @@ def test_analyze_rejects_when_breaker_open():
     with pytest.raises(CircuitOpenError):
         client.analyze("prebuilt-read", b"img")
     assert sdk.calls == []
+
+
+def test_analyze_waits_at_most_the_timeout():
+    # GIVEN a client with a 30 s deadline
+    sdk = _FakeSdkClient({"content": "ok"})
+    client = DocumentIntelligenceClient(sdk_client=sdk, timeout_seconds=30)
+    # WHEN analyzing THEN the poller is waited on with that deadline
+    assert client.analyze("prebuilt-read", b"img").content == "ok"
+    assert sdk.pollers[0].wait_timeouts == [30]
+
+
+def test_unfinished_operation_times_out_and_is_retried():
+    # GIVEN an operation that hasn't finished when the deadline passes once
+    sdk = _FakeSdkClient({"content": "ok"}, hang_times=1)
+    client = DocumentIntelligenceClient(sdk_client=sdk, timeout_seconds=5)
+    # WHEN analyzing THEN the attempt times out and the retry succeeds
+    assert client.analyze("prebuilt-read", b"img").content == "ok"
+    assert len(sdk.calls) == 2
+
+
+def test_operation_that_never_finishes_raises_timeout():
+    # GIVEN an operation that never finishes
+    sdk = _FakeSdkClient({"content": "ok"}, hang_times=99)
+    client = DocumentIntelligenceClient(sdk_client=sdk, timeout_seconds=5)
+    # WHEN analyzing THEN every attempt times out and the error is raised
+    with pytest.raises(DIAnalyzeTimeoutError):
+        client.analyze("prebuilt-read", b"img")
+    assert len(sdk.calls) == 4  # di_retry's attempts
+
+
+def test_timeout_must_be_positive():
+    with pytest.raises(ValueError):
+        DocumentIntelligenceClient(sdk_client=object(), timeout_seconds=0)
 
 
 def test_constructor_requires_endpoint_without_sdk_client():

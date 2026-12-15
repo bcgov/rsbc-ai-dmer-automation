@@ -263,8 +263,11 @@ verify_core() {
     [[ "$state" == Ready ]] || { err "Postgres $POSTGRES state '$state'"; return 1; }
     state="$(az servicebus namespace show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$SERVICE_BUS" --query status -o tsv 2>/dev/null | tr -d '\r')"
     [[ "$state" == Active ]] || { err "Service Bus $SERVICE_BUS status '$state'"; return 1; }
-    provisioning_state_is Succeeded az cognitiveservices account show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DOC_INTEL" \
-        || { err "Document Intelligence $DOC_INTEL not Succeeded"; return 1; }
+    local account
+    for account in "$DOC_INTEL" ${DOC_INTEL_SHARDS:-}; do
+        provisioning_state_is Succeeded az cognitiveservices account show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$account" \
+            || { err "Document Intelligence $account not Succeeded"; return 1; }
+    done
     provisioning_state_is Succeeded az storage account show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DATA_STORAGE" \
         || { err "Storage $DATA_STORAGE not Succeeded"; return 1; }
     exists az identity show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_IDENTITY" || { err "Identity $DI_IDENTITY missing"; return 1; }
@@ -421,6 +424,11 @@ private_hosts() {
     echo "$SERVICE_BUS.servicebus.windows.net"
     echo "$POSTGRES_HOST"
     echo "$DOC_INTEL.cognitiveservices.azure.com"
+    # The extra di-processor shards' OCR accounts (diProcessorShards).
+    local shard
+    for shard in ${DOC_INTEL_SHARDS:-}; do
+        echo "$shard.cognitiveservices.azure.com"
+    done
 }
 
 outbound_hosts() {
@@ -546,10 +554,14 @@ step_di_processor() {
     deploy "group:$RG" prov-di-processor "$PARAMS_DIR/main.bicepparam"
 }
 verify_di_processor() {
-    provisioning_state_is Succeeded az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_CONTAINER_APP" --resource-type Microsoft.App/containerApps || return 1
-    local revision
-    revision="$(az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$DI_CONTAINER_APP" --resource-type Microsoft.App/containerApps --query properties.latestReadyRevisionName -o tsv | tr -d '\r')"
-    [[ -n "$revision" ]] || { err "di-processor has no ready revision (image pull or Key Vault secret reference failing?)"; return 1; }
+    # Every di-processor app: the first plus one per extra shard
+    # (containerApps.diProcessorShards), each with a ready revision.
+    local app revision
+    for app in ${DI_CONTAINER_APPS:-$DI_CONTAINER_APP}; do
+        provisioning_state_is Succeeded az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$app" --resource-type Microsoft.App/containerApps || return 1
+        revision="$(az resource show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$app" --resource-type Microsoft.App/containerApps --query properties.latestReadyRevisionName -o tsv | tr -d '\r')"
+        [[ -n "$revision" ]] || { err "$app has no ready revision (image pull or Key Vault secret reference failing?)"; return 1; }
+    done
 }
 
 # --------------------------------------------------------------------------

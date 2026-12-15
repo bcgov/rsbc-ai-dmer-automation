@@ -40,6 +40,7 @@ def _set_required(monkeypatch):
         "NOT_A_DMER_MIN_CONFIDENCE",
         "DOCTOR_SIGNATURE_CHECK_ENABLED",
         "MAX_LOCK_RENEWAL_SECONDS",
+        "DOC_INTELLIGENCE_CUSTOM_ENDPOINT",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -191,3 +192,28 @@ def test_max_lock_renewal_seconds_from_env(monkeypatch, raw, expected):
     monkeypatch.setenv("MAX_LOCK_RENEWAL_SECONDS", raw)
 
     assert load_settings().max_lock_renewal_seconds == expected
+
+
+def test_custom_model_endpoint_defaults_to_the_ocr_endpoint(monkeypatch):
+    """GIVEN no DOC_INTELLIGENCE_CUSTOM_ENDPOINT WHEN load_settings THEN the
+    custom-model call uses DOC_INTELLIGENCE_ENDPOINT, as before."""
+    _set_required(monkeypatch)
+
+    settings = load_settings()
+
+    assert settings.doc_intelligence_custom_endpoint is None
+    assert settings.custom_model_endpoint == "https://di.example"
+
+
+def test_custom_model_endpoint_can_point_at_another_resource(monkeypatch):
+    """GIVEN an extra di-processor app that OCRs against its own DI resource
+    WHEN DOC_INTELLIGENCE_CUSTOM_ENDPOINT is set THEN only the custom-model
+    call goes there; OCR stays on DOC_INTELLIGENCE_ENDPOINT."""
+    _set_required(monkeypatch)
+    monkeypatch.setenv("DOC_INTELLIGENCE_ENDPOINT", "https://di-ocr2.example")
+    monkeypatch.setenv("DOC_INTELLIGENCE_CUSTOM_ENDPOINT", "https://di.example")
+
+    settings = load_settings()
+
+    assert settings.doc_intelligence_endpoint == "https://di-ocr2.example"
+    assert settings.custom_model_endpoint == "https://di.example"

@@ -18,7 +18,11 @@ Configuration / Key Vault references (see `.env.example` for the full list):
   Entra token per connection), optional `POSTGRES_DATABASE` / `POSTGRES_PORT` /
   `POSTGRES_SSLMODE`; `POSTGRES_PASSWORD` for local development only.
   The identity's database role and grants: `apply_roles.sh` (this directory)
-- `DOC_INTELLIGENCE_ENDPOINT`, `DI_CUSTOM_MODEL_ID` (Managed Identity)
+- `DOC_INTELLIGENCE_ENDPOINT`, `DI_CUSTOM_MODEL_ID` (Managed Identity). Optional
+  `DOC_INTELLIGENCE_CUSTOM_ENDPOINT`: send the custom-model call (one per DMER) to
+  another account, while the OCR calls stay on `DOC_INTELLIGENCE_ENDPOINT`. Set on
+  the extra apps of a sharded deployment (`diProcessorShards`, see
+  `scripts/provision/RUNBOOK.md`), so the model lives on the shared account only.
 - `AZURE_OPENAI_*` (external endpoint; API key via Key Vault — the one documented
   Managed-Identity exception)
 - Queue/container name overrides, `LLM_PROMPT_VERSION`, `HEALTH_PORT`

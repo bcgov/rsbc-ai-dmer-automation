@@ -13,11 +13,21 @@ Per message:
   - handler raises      -> release the claim, then ``dead_letter`` the message
                            (it stays eligible for redrive);
 - claim ``DUPLICATE``   -> already completed: ``complete`` without the handler;
-- claim ``IN_PROGRESS`` -> another worker holds a live claim: ``abandon`` so
-                           Service Bus redelivers it later (never complete it —
-                           if that worker crashed, the message would be lost);
+- claim ``IN_PROGRESS`` -> another worker holds a live claim: leave the message
+                           **unsettled**, so Service Bus redelivers it once its
+                           lock lapses (5 minutes on ``dmer-raw``). Never complete
+                           it (if that worker crashed, the message would be
+                           lost), and never abandon it: abandon redelivers at
+                           once, and the copy then used up its delivery count
+                           in about a second and was dead-lettered while the
+                           other worker was still running;
 - the claim itself fails (store unavailable) -> the error propagates and the
   message is left unsettled; its lock expires and it is redelivered.
+
+While the handler runs, a background thread renews the claim's lease every
+``lease_renew_seconds``, so a long run keeps its claim and a copy delivered
+meanwhile keeps getting ``IN_PROGRESS``. If the worker dies, renewal stops and
+the claim expires within one lease (5 minutes), as before.
 
 Dead-letter reason: a handler exception may carry ``dead_letter_reason`` and
 ``safe_detail`` string attributes (a classified, PII-safe failure); they become
@@ -32,13 +42,19 @@ with a fake receiver.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 from ..telemetry import document_id_context, get_logger
 from .idempotency import ClaimOutcome, IdempotencyStore
 
 _log = get_logger(__name__)
+
+# How often a running handler's claim lease is renewed: well inside the
+# 5-minute default lease, so one or two failed renewals don't lose the claim.
+DEFAULT_LEASE_RENEW_SECONDS = 60.0
 
 
 class _Receiver(Protocol):
@@ -116,6 +132,9 @@ class ServiceBusConsumer:
         The durable claim store. **Required** — there is no in-memory default,
         so a deployed service can't silently lose idempotency on restart or
         across replicas. Pass ``InMemoryIdempotencyStore`` in tests only.
+    lease_renew_seconds:
+        How often the claim's lease is renewed while the handler runs. Must be
+        well under the store's lease (default 5 minutes).
     """
 
     def __init__(
@@ -124,12 +143,16 @@ class ServiceBusConsumer:
         *,
         idempotency_scope: str,
         idempotency_store: IdempotencyStore,
+        lease_renew_seconds: float = DEFAULT_LEASE_RENEW_SECONDS,
     ) -> None:
         if not idempotency_scope:
             raise ValueError("idempotency_scope must be a non-empty consumer name")
+        if lease_renew_seconds <= 0:
+            raise ValueError("lease_renew_seconds must be positive")
         self._receiver = receiver
         self._scope = idempotency_scope
         self._idempotency = idempotency_store
+        self._lease_renew_seconds = lease_renew_seconds
 
     def handle(self, message: Any, handler: Callable[[dict[str, Any]], None]) -> bool:
         """Process a single message end-to-end.
@@ -165,16 +188,21 @@ class ServiceBusConsumer:
                 self._receiver.complete_message(message)
                 return False
             if claim.outcome is ClaimOutcome.IN_PROGRESS:
+                # Not abandoned: that redelivers at once and burns the delivery
+                # count in about a second. Left unsettled, it comes back when
+                # its lock lapses, by when the other worker has usually
+                # finished (DUPLICATE) or, if it crashed, its claim expired.
                 _log.warning(
-                    "message claimed by another worker; abandoning for redelivery",
+                    "message claimed by another worker; "
+                    "leaving it to be redelivered when its lock lapses",
                     extra={"message_id": message_id},
                 )
-                self._receiver.abandon_message(message)
                 return False
 
             token = claim.token or ""
             try:
-                handler(envelope)
+                with self._renewing_lease(message_id, token):
+                    handler(envelope)
             except Exception as exc:  # release, dead-letter, then re-raise
                 self._release(message_id, token)
                 reason, description = _dead_letter_fields(exc)
@@ -198,6 +226,39 @@ class ServiceBusConsumer:
             self._complete(message_id, token)
             self._receiver.complete_message(message)
             return True
+
+    @contextmanager
+    def _renewing_lease(self, message_id: str, token: str) -> Iterator[None]:
+        """Renew the claim's lease every ``lease_renew_seconds`` until the block
+        exits. Best-effort: a failed renewal is logged and retried next time;
+        renewal stops for good if the claim was taken over."""
+        stop = threading.Event()
+
+        def _renew_loop() -> None:
+            while not stop.wait(self._lease_renew_seconds):
+                try:
+                    if not self._idempotency.renew(self._scope, message_id, token):
+                        _log.warning(
+                            "idempotency claim lost while handling; "
+                            "no longer renewing it",
+                            extra={"message_id": message_id},
+                        )
+                        return
+                except Exception as exc:  # noqa: BLE001 - retried next interval
+                    _log.warning(
+                        "failed to renew idempotency claim lease",
+                        extra={"message_id": message_id, "error": type(exc).__name__},
+                    )
+
+        renewer = threading.Thread(
+            target=_renew_loop, name=f"claim-renew-{message_id}", daemon=True
+        )
+        renewer.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            renewer.join(timeout=5)
 
     def _complete(self, message_id: str, token: str) -> None:
         """Mark the claim COMPLETED; best-effort once the handler has succeeded.

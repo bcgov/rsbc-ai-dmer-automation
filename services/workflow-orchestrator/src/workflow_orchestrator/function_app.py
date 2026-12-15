@@ -80,6 +80,24 @@ def _retry_settings() -> dict:
     }
 
 
+def _driver_lookup_retry_settings() -> dict:
+    """DriverLookup's retry policy (it calls Mercury), read like
+    :func:`_retry_settings`: ``ORCHESTRATION_DRIVER_LOOKUP_RETRY_INTERVAL_SECONDS``
+    (default 300) and ``ORCHESTRATION_DRIVER_LOOKUP_RETRY_MAX_ATTEMPTS``
+    (default 10), so a Mercury outage of up to ~45 minutes is ridden out
+    instead of sending the document to manual review after ~1 minute."""
+    interval = float(
+        os.environ.get("ORCHESTRATION_DRIVER_LOOKUP_RETRY_INTERVAL_SECONDS", "300")
+    )
+    max_attempts = int(
+        os.environ.get("ORCHESTRATION_DRIVER_LOOKUP_RETRY_MAX_ATTEMPTS", "10")
+    )
+    return {
+        "first_retry_interval_ms": max(1, round(interval * 1000)),
+        "max_attempts": max(1, max_attempts),
+    }
+
+
 def _parse_trigger_message(body: bytes) -> tuple[str, dict]:
     """Parses one dmer-extracted envelope into (document_guid, orchestration_input).
 
@@ -103,6 +121,7 @@ def _parse_trigger_message(body: bytes) -> tuple[str, dict]:
         "driver_key": envelope.get("driverKey"),
         "extracted_blob_url": blob_url,
         "retry": _retry_settings(),
+        "driver_lookup_retry": _driver_lookup_retry_settings(),
     }
     return document_guid, orchestration_input
 

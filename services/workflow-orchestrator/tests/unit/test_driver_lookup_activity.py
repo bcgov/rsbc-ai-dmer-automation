@@ -25,6 +25,7 @@ from dmer_common.db.driver_lookup import (
     DriverLookupOutcome,
     DriverLookupRun,
 )
+from dmer_common.mercury_client import MercuryLookupError
 
 DOC_ID = "123e4567-e89b-12d3-a456-426655440000"
 DRIVER_KEY = "74f5a6ce-575a-4689-a553-99f50c24ca15"
@@ -341,6 +342,36 @@ def test_mercury_failure_is_recorded_and_sanitized(dependencies):
     assert LICENCE not in str(error.value)
     d.repo.fail.assert_awaited_once()
     d.repo.attach_driver.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", [500, 503, 408, 429, 401, 403])
+def test_mercury_unavailable_is_retryable_not_poison(dependencies, status):
+    # GIVEN Mercury answers with a status that may succeed later
+    dependencies.client.get_driver_by_licence.side_effect = MercuryLookupError(
+        "x", status=status, retryable=status != 400
+    )
+    # THEN the orchestrator's (longer) retry policy gets it, not manual review
+    with pytest.raises(activity.DriverLookupActivityError):
+        _run()
+    dependencies.repo.fail.assert_awaited_once()
+
+
+def test_mercury_rejecting_the_lookup_is_poison(dependencies):
+    # GIVEN Mercury rejects the request itself (HTTP 400)
+    dependencies.client.get_driver_by_licence.side_effect = MercuryLookupError(
+        f"private {LICENCE}", status=400, retryable=False
+    )
+    # THEN it is poison (manual review now, no retries), with no licence in it
+    result = asyncio.run(
+        activity.poison_as_result(
+            activity.driver_lookup_activity({"document_id": DOC_ID}), activity.POISON
+        )
+    )
+    assert result == {
+        "poison": True,
+        "error_code": "DriverLookupMercuryRejectedError",
+    }
+    dependencies.repo.fail.assert_awaited_once()
 
 
 def test_a_mercury_driver_without_a_valid_licence_is_poison(dependencies):

@@ -18,6 +18,19 @@ from ..telemetry import get_logger
 
 _log = get_logger(__name__)
 
+# How long one analyze operation may run before it is given up and retried. A
+# tile takes ~2 s and a DMER's custom-model call a few seconds; on 2026-12-10 an
+# operation that never finished held a replica for 2 hours with no deadline.
+DEFAULT_ANALYZE_TIMEOUT_SECONDS = 120.0
+
+
+class DIAnalyzeTimeoutError(TimeoutError):
+    """A Document Intelligence analyze operation did not finish in time.
+
+    Retried like any other DI failure; the operation itself is left to finish
+    (or expire) on the service side.
+    """
+
 
 @dataclass(frozen=True)
 class DIResult:
@@ -60,6 +73,9 @@ class DocumentIntelligenceClient:
         provided, ``endpoint``/``credential`` are ignored.
     breaker:
         Optional shared circuit breaker (defaults to a DI-tuned breaker).
+    timeout_seconds:
+        Deadline for one analyze attempt (submit and polling); past it the
+        attempt raises :class:`DIAnalyzeTimeoutError` and is retried.
     """
 
     def __init__(
@@ -69,8 +85,12 @@ class DocumentIntelligenceClient:
         credential: Any | None = None,
         sdk_client: Any | None = None,
         breaker: CircuitBreaker | None = None,
+        timeout_seconds: float = DEFAULT_ANALYZE_TIMEOUT_SECONDS,
     ) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
         self._breaker = breaker or di_breaker()
+        self._timeout = timeout_seconds
         if sdk_client is not None:
             self._client = sdk_client
         else:
@@ -94,7 +114,8 @@ class DocumentIntelligenceClient:
         """Analyze ``document`` bytes with ``model_id`` and return a DIResult.
 
         The call is retried with backoff and guarded by the circuit breaker so a
-        sustained DI outage fails fast (Requirements 4.1, 4.2, 5.2, 4.5).
+        sustained DI outage fails fast (Requirements 4.1, 4.2, 5.2, 4.5). Each
+        attempt waits at most ``timeout_seconds`` for the operation to finish.
         """
 
         @di_retry()
@@ -108,6 +129,17 @@ class DocumentIntelligenceClient:
             if pages is not None:
                 kwargs["pages"] = pages
             poller = self._client.begin_analyze_document(**kwargs)
+            # result() alone never gives up: wait() bounds it, and done() tells
+            # a finished operation from one still running.
+            poller.wait(timeout=self._timeout)
+            if not poller.done():
+                _log.warning(
+                    "analyze operation timed out",
+                    extra={"model_id": model_id, "timeout_seconds": self._timeout},
+                )
+                raise DIAnalyzeTimeoutError(
+                    f"analyze did not finish within {self._timeout:g} s"
+                )
             return DIResult.from_sdk(poller.result())
 
         _log.info("analyzing document", extra={"model_id": model_id, "pages": pages})

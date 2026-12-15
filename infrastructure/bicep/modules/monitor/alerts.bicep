@@ -57,6 +57,9 @@ param postgresServerId string
 @description('Resource ID of the Document Intelligence account.')
 param documentIntelligenceId string
 
+@description('Resource IDs of the extra di-processor shards\' Document Intelligence accounts (OCR only), each alerted on like the first.')
+param documentIntelligenceShardIds array = []
+
 @description('Active messages on one queue, averaged over 30 minutes, that count as a stalled stage.')
 param queueBacklogThreshold int = 500
 
@@ -172,8 +175,25 @@ var metricAlerts = [
   }
 ]
 
+// The same throttling alert on each extra shard's account (ocr2, ocr3, ...).
+var shardThrottleAlerts = [
+  for (shardId, i) in documentIntelligenceShardIds: {
+    name: 'document-intelligence-ocr${i + 2}-throttled'
+    description: 'Document Intelligence (di-processor shard ${i + 2}) refused calls for rate or quota (429) -- that shard\'s extraction throughput ceiling.'
+    severity: 3
+    scope: shardId
+    namespace: 'Microsoft.CognitiveServices/accounts'
+    metric: 'BlockedCalls'
+    aggregation: 'Total'
+    threshold: 0
+    window: 'PT15M'
+    frequency: 'PT5M'
+    dimensions: []
+  }
+]
+
 resource metricAlertRules 'Microsoft.Insights/metricAlerts@2018-03-01' = [
-  for alert in metricAlerts: {
+  for alert in concat(metricAlerts, shardThrottleAlerts): {
     name: '${namePrefix}-${alert.name}'
     location: 'global'
     tags: tags

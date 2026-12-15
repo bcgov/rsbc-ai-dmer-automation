@@ -54,7 +54,7 @@ from dmer_common.db.driver_lookup import (
 )
 from dmer_common.form_driver import FormDriver, read_form_driver
 from dmer_common.licence import normalize_licence
-from dmer_common.mercury_client import MercuryClient
+from dmer_common.mercury_client import MercuryClient, MercuryLookupError
 from dmer_common.storage import BlobClient
 from dmer_common.telemetry import document_id_context, get_logger
 
@@ -73,6 +73,11 @@ class DriverLookupValidationError(ValueError):
 
 class DriverLookupActivityError(RuntimeError):
     """Operational failure; the document orchestrator owns bounded retries."""
+
+
+class DriverLookupMercuryRejectedError(RuntimeError):
+    """Poison: Mercury rejected the lookup itself (a 4xx other than 401, 403,
+    404, 408 and 429), so retrying it would fail the same way."""
 
 
 def _input(payload: dict) -> str:
@@ -244,6 +249,14 @@ async def driver_lookup_activity(payload: dict) -> dict:
         ):
             raise
         except Exception as exc:  # noqa: BLE001 - sanitize before Durable serialization
+            if isinstance(exc, MercuryLookupError) and not exc.retryable:
+                _log.error(
+                    "driver lookup: Mercury rejected the lookup",
+                    extra={"status": exc.status},
+                )
+                raise DriverLookupMercuryRejectedError(
+                    f"Mercury rejected the driver lookup (HTTP {exc.status})"
+                ) from None
             _log.error(
                 "driver lookup: operational failure",
                 extra={"error_code": type(exc).__name__},
@@ -303,7 +316,11 @@ async def _route_to_review(
 
 # Errors retrying can't fix: returned as a poison result for the orchestrator
 # to route to MANUAL_REVIEW, instead of being retried.
-POISON = (DriverLookupValidationError, DriverLookupStateError)
+POISON = (
+    DriverLookupValidationError,
+    DriverLookupStateError,
+    DriverLookupMercuryRejectedError,
+)
 
 
 def register(app: df.DFApp) -> None:

@@ -14,9 +14,11 @@ that decision **atomically**, in one step, instead of the racy
 3. On handler failure the claimer calls :meth:`~IdempotencyStore.release`; the
    claim is removed, so the message stays eligible for retry / dead-letter
    redrive. A message is never marked completed before its handler succeeds.
-4. A claim carries a **lease**. If its worker crashes, the claim can be taken
-   over once the lease expires; until then other workers get
-   :attr:`ClaimOutcome.IN_PROGRESS` and must leave the message for redelivery.
+4. A claim carries a **lease**, which the claimer renews
+   (:meth:`~IdempotencyStore.renew`) while its handler runs. If its worker
+   crashes, renewal stops and the claim can be taken over once the lease
+   expires; until then other workers get :attr:`ClaimOutcome.IN_PROGRESS` and
+   must leave the message for redelivery.
 
 Every record is scoped to one consumer (e.g. ``di-processor/dmer-raw``), so a
 store shared between services never lets one consumer's completed ``messageId``
@@ -81,6 +83,12 @@ class IdempotencyStore(Protocol):
         """Drop a ``PROCESSING`` claim held by ``token`` (handler failed)."""
         ...
 
+    def renew(self, scope: str, message_id: str, token: str) -> bool:
+        """Extend a ``PROCESSING`` claim held by ``token`` to a full lease from
+        now. Called periodically while the handler runs, so a long run keeps
+        its claim. False if ``token`` no longer holds a ``PROCESSING`` claim."""
+        ...
+
 
 @dataclass
 class _Record:
@@ -124,6 +132,13 @@ class InMemoryIdempotencyStore:
         if record is None or record.token != token:
             return False
         record.status = "COMPLETED"
+        return True
+
+    def renew(self, scope: str, message_id: str, token: str) -> bool:
+        record = self._records.get((scope, message_id))
+        if record is None or record.token != token or record.status != "PROCESSING":
+            return False
+        record.lease_expires_at = self._clock() + self._lease
         return True
 
     def release(self, scope: str, message_id: str, token: str) -> None:

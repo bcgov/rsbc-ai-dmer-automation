@@ -8,6 +8,8 @@ publishing.
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -310,7 +312,7 @@ def test_duplicate_suppressed_across_consumer_instances():
     assert len(second_rx.completed) == 1
 
 
-def test_message_in_progress_elsewhere_is_abandoned_not_completed():
+def test_message_in_progress_elsewhere_is_left_unsettled():
     # GIVEN another worker holds a live claim on the message
     store = InMemoryIdempotencyStore()
     store.claim("di-processor/dmer-raw", "m-1")
@@ -320,11 +322,77 @@ def test_message_in_progress_elsewhere_is_abandoned_not_completed():
         _raw("m-1"), lambda e: pytest.fail("must not run")
     )
 
-    # THEN it is abandoned for redelivery — never completed (which could lose it)
+    # THEN it is left unsettled, to come back when its lock lapses: never
+    # completed (which could lose it), and never abandoned (which redelivers at
+    # once and burned the delivery count in about a second)
     assert ran is False
-    assert len(receiver.abandoned) == 1
-    assert receiver.completed == []
-    assert receiver.dead_lettered == []
+    assert receiver.completed == receiver.dead_lettered == receiver.abandoned == []
+
+
+def test_running_handler_renews_its_claim_lease():
+    # GIVEN a 300 s lease, renewed every 0.01 s while the handler runs
+    clock = _Clock()
+    store = InMemoryIdempotencyStore(lease_seconds=300, clock=clock)
+    renewed = threading.Event()
+    original_renew = store.renew
+
+    def tracking_renew(scope, message_id, token):
+        result = original_renew(scope, message_id, token)
+        renewed.set()
+        return result
+
+    store.renew = tracking_renew  # type: ignore[method-assign]
+    consumer = ServiceBusConsumer(
+        FakeReceiver(),
+        idempotency_scope="di-processor/dmer-raw",
+        idempotency_store=store,
+        lease_renew_seconds=0.01,
+    )
+    seen = {}
+
+    def long_handler(_env):
+        # WHEN the handler outlives the original lease
+        clock.now = 250
+        assert renewed.wait(2), "lease was never renewed"
+        clock.now = 400  # past the original lease, within the renewed one
+        # THEN a copy delivered now still finds the claim live
+        seen["copy"] = _consumer(store).handle(
+            _raw("m-1"), lambda e: pytest.fail("must not run")
+        )
+
+    assert consumer.handle(_raw("m-1"), long_handler) is True
+    assert seen["copy"] is False
+
+
+def test_lease_renewal_stops_when_the_handler_finishes():
+    calls = []
+
+    class CountingStore(InMemoryIdempotencyStore):
+        def renew(self, scope, message_id, token):
+            calls.append(message_id)
+            return super().renew(scope, message_id, token)
+
+    store = CountingStore()
+    consumer = ServiceBusConsumer(
+        FakeReceiver(),
+        idempotency_scope="s",
+        idempotency_store=store,
+        lease_renew_seconds=0.01,
+    )
+    consumer.handle(_raw("m-1"), lambda e: time.sleep(0.05))
+    after = len(calls)
+    time.sleep(0.05)
+    assert len(calls) == after
+
+
+def test_renew_fails_for_a_claim_that_was_taken_over():
+    clock = _Clock()
+    store = InMemoryIdempotencyStore(lease_seconds=10, clock=clock)
+    old = store.claim("s", "m-1").token
+    assert store.renew("s", "m-1", old) is True
+    clock.now = 21
+    store.claim("s", "m-1")  # taken over after expiry
+    assert store.renew("s", "m-1", old) is False
 
 
 def test_handler_failure_releases_claim_so_message_stays_retryable():
@@ -354,7 +422,7 @@ def test_crashed_worker_claim_is_taken_over_after_lease_expiry():
     # WHEN redelivered before the lease expires THEN it is left alone
     rx = FakeReceiver()
     assert _consumer(store, rx).handle(_raw("m-1"), lambda e: None) is False
-    assert len(rx.abandoned) == 1
+    assert rx.completed == rx.dead_lettered == rx.abandoned == []
 
     # WHEN redelivered after the lease expires THEN another worker takes over
     clock.now = 301

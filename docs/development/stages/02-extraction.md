@@ -210,6 +210,17 @@ audit and for re-running a later sub-step without repeating earlier ones. Built 
 - HTTP 429 from Document Intelligence or Azure OpenAI is **transient**: retry inside the handler
   with exponential backoff, never by abandoning the message — abandoning consumes delivery count
   and will dead-letter a perfectly good document during a busy period.
+- **Every Document Intelligence call has a deadline** (`DocumentIntelligenceClient`'s
+  `timeout_seconds`, default 120 s per attempt): an operation not finished by then raises
+  `DIAnalyzeTimeoutError` and is retried like any other DI failure. Without it, an operation that
+  never finished held a replica for 2 hours (2026-12-10).
+- A copy of a message whose claim another replica holds is **left unsettled**, not abandoned: it
+  comes back when its lock lapses, by when the other replica has usually finished and it is
+  completed as a duplicate. The claim's lease is renewed every minute while the DMER is processed
+  (see `docs/development/message-contracts.md`).
+- Each model call logs `completion usage` (prompt, completion, cached and reasoning tokens, the
+  calling step as `purpose`, and duration), never content, so token use per minute can be queried
+  against the deployment's quota.
 - An unreadable or malformed PDF is **poison**: dead-letter it explicitly with a reason rather than
   retrying five times.
 - **The Service Bus lock is renewed while extraction runs**, so a slow document is not redelivered

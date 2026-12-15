@@ -113,6 +113,9 @@ class PostgresIdempotencyStore:
     def release(self, scope: str, message_id: str, token: str) -> None:
         self._run(self._release(scope, message_id, token))
 
+    def renew(self, scope: str, message_id: str, token: str) -> bool:
+        return self._run(self._renew(scope, message_id, token))
+
     def _run(self, coro: Coroutine[Any, Any, _T]) -> _T:
         """Run one operation in its own event loop (see module docs).
 
@@ -181,6 +184,22 @@ class PostgresIdempotencyStore:
                 & (t.claim_token == token)
             )
             .values(status=_COMPLETED, processed_at=func.now())
+            .returning(t.message_id)
+        )
+        async with self._engine.begin() as conn:
+            return (await conn.execute(stmt)).first() is not None
+
+    async def _renew(self, scope: str, message_id: str, token: str) -> bool:
+        t = message_idempotency.c
+        stmt = (
+            update(message_idempotency)
+            .where(
+                (t.scope == scope)
+                & (t.message_id == message_id)
+                & (t.claim_token == token)
+                & (t.status == _PROCESSING)
+            )
+            .values(lease_expires_at=func.now() + self._lease)
             .returning(t.message_id)
         )
         async with self._engine.begin() as conn:
