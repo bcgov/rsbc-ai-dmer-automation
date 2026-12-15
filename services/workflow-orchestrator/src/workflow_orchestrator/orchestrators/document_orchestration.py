@@ -45,10 +45,22 @@ ACTIVITY_STAGES = {
 }
 
 
-def _retry_options(trigger_input: dict) -> df.RetryOptions:
-    settings = {**DEFAULT_RETRY, **(trigger_input.get("retry") or {})}
+def _retry_options(settings: dict | None) -> df.RetryOptions:
+    settings = {**DEFAULT_RETRY, **(settings or {})}
     return df.RetryOptions(
         int(settings["first_retry_interval_ms"]), int(settings["max_attempts"])
+    )
+
+
+def _driver_lookup_retry_options(trigger_input: dict) -> df.RetryOptions:
+    """DriverLookup's own, longer retry policy (``driver_lookup_retry``): it
+    calls Mercury, whose outages last minutes (02:50-03:32 UTC on 2026-12-10),
+    longer than the general policy's ~1 minute. A Mercury rejection (4xx)
+    isn't retried at all: the activity returns it as poison. An input without
+    ``driver_lookup_retry`` (an orchestration started before it existed) uses
+    the general policy, so its replay schedules the same retries as before."""
+    return _retry_options(
+        trigger_input.get("driver_lookup_retry") or trigger_input.get("retry")
     )
 
 
@@ -86,18 +98,22 @@ def _manual_review(
 def document_orchestration(context: df.DurableOrchestrationContext):
     """DriverLookup -> NormalizeDmer -> RunRuleEngine -> SignalDriver.
 
-    Input: ``{"document_id", "driver_key", "extracted_blob_url", "retry"}``
-    (the Document Orchestration trigger contract; ``retry`` is
-    ``{"first_retry_interval_ms", "max_attempts"}``). Driver Lookup reads the
+    Input: ``{"document_id", "driver_key", "extracted_blob_url", "retry",
+    "driver_lookup_retry"}`` (the Document Orchestration trigger contract; each
+    retry is ``{"first_retry_interval_ms", "max_attempts"}``, and
+    ``driver_lookup_retry`` applies to DriverLookup only). Driver Lookup reads the
     document's driver from the database, where Ingest recorded Mercury's.
     Activities get ids and blob URLs only, never document content.
     """
     trigger_input = context.get_input()
     document_id = trigger_input["document_id"]
-    retry = _retry_options(trigger_input)
+    retry = _retry_options(trigger_input.get("retry"))
 
     driver, failure = yield from _call(
-        context, "DriverLookup", {"document_id": document_id}, retry
+        context,
+        "DriverLookup",
+        {"document_id": document_id},
+        _driver_lookup_retry_options(trigger_input),
     )
     if failure:
         return (

@@ -108,7 +108,7 @@ The decision to run a handler is **one atomic claim**, never `is_processed()` �
 |---|---|
 | `CLAIMED` | Run the handler (then complete, or release + dead-letter) |
 | `DUPLICATE` — already `COMPLETED` | Complete the message without running the handler |
-| `IN_PROGRESS` — another worker holds a live claim | **Abandon** the message so Service Bus redelivers it later. Never complete it: if that worker has crashed, completing would lose the message |
+| `IN_PROGRESS` — another worker holds a live claim | **Leave the message unsettled**, so Service Bus redelivers it when its lock lapses (5 minutes). Never complete it: if that worker has crashed, completing would lose the message. Never abandon it: abandon redelivers at once, and a copy used up its 5 deliveries in about a second and was dead-lettered while the other worker was still running |
 | The claim itself fails (store unavailable) | Leave the message unsettled; its lock expires and it is redelivered |
 
 Only the claim's holder can complete or release it (a per-claim `claim_token`), so a worker whose
@@ -116,8 +116,9 @@ claim was taken over can't overwrite the new holder. `scope` names the consumer 
 `di-processor/dmer-raw`), so one consumer's completed ID never suppresses another's.
 
 **Lease:** 5 minutes by default, matching the `dmer-raw` lock duration — by the time Service Bus
-redelivers after a lost lock, a crashed worker's claim is also takeable. Lease times use the
-database clock.
+redelivers after a lost lock, a crashed worker's claim is also takeable. While the handler runs, the
+consumer renews the lease every minute, so a long run keeps its claim; a crashed worker stops
+renewing, and its claim expires within 5 minutes. Lease times use the database clock.
 
 Behaviour under failure:
 
@@ -128,8 +129,8 @@ Behaviour under failure:
 | Crash after the handler, before the claim is marked `COMPLETED` | Reprocessed after the lease expires; the handler's own idempotency makes the rerun a no-op or a re-publish of the **same** event ID |
 | Crash after `COMPLETED`, before the message is completed | The redelivery sees `DUPLICATE` and completes it without running the handler |
 | Duplicate Service Bus delivery | `DUPLICATE` — suppressed durably, across restarts and replicas |
-| Two replicas receive the same message | Only after a lock expiry; exactly one claims it, the other abandons it |
-| A long run outlives its lease | Harmless while the message lock is renewed: the message isn't redelivered, so no other worker asks for the claim. Only if renewal stops (failure, or past `MAX_LOCK_RENEWAL_SECONDS`) can a redelivery take the expired claim over and run concurrently; the status compare-and-set then lets exactly one finish, at the cost of repeated DI/LLM calls |
+| Two replicas receive the same message | Only after a lock expiry, or when a second copy of the message exists; exactly one claims it, the other leaves its copy unsettled until the lock lapses. By then the first has usually finished, and the copy is completed as `DUPLICATE` |
+| A long run outlives its lease | Doesn't happen while the worker is alive: the lease is renewed every minute. A copy delivered meanwhile is left unsettled and comes back every 5 minutes; after 5 deliveries (about 25 minutes) it is dead-lettered, which only happens if the run takes longer than that |
 
 **Guarantee:** at-least-once handling with **effectively-once side effects** where the handler is
 idempotent. This is **not** exactly-once: a handler can still run twice in the rows above, so

@@ -109,6 +109,7 @@ def call_model[T](
     for attempt in range(1, MODEL_ATTEMPTS + 1):
         raw = openai.complete(
             messages=messages,
+            purpose=f"normalize:{step}",
             response_format={"type": "json_object"},
             **({} if temperature is None else {"temperature": temperature}),
         )

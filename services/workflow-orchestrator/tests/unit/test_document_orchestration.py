@@ -88,9 +88,32 @@ def test_every_activity_uses_the_retry_settings_from_the_input():
     next(gen)
     gen.send(DRIVER)
     options = context.retry_options
-    assert all(o is options[0] for o in options)
-    assert options[0].first_retry_interval_in_milliseconds == 1500
-    assert options[0].max_number_of_attempts == 4
+    assert len(options) == 2
+    for o in options:
+        assert o.first_retry_interval_in_milliseconds == 1500
+        assert o.max_number_of_attempts == 4
+
+
+def test_driver_lookup_uses_its_own_retry_settings_when_given():
+    context = _FakeContext(
+        {
+            **INPUT,
+            "retry": {"first_retry_interval_ms": 1500, "max_attempts": 4},
+            "driver_lookup_retry": {
+                "first_retry_interval_ms": 300_000,
+                "max_attempts": 10,
+            },
+        }
+    )
+    gen = orch.document_orchestration(context)
+    next(gen)
+    gen.send(DRIVER)
+    lookup, normalize = context.retry_options
+    # THEN DriverLookup rides out a Mercury outage; the others keep the general one
+    assert lookup.first_retry_interval_in_milliseconds == 300_000
+    assert lookup.max_number_of_attempts == 10
+    assert normalize.first_retry_interval_in_milliseconds == 1500
+    assert normalize.max_number_of_attempts == 4
 
 
 def test_default_retry_settings_when_the_input_has_none():

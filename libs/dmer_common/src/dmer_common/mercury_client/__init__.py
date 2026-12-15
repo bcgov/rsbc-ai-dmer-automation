@@ -89,6 +89,19 @@ class MercuryWriteError(MercuryApiError):
         self.retryable = retryable
 
 
+class MercuryLookupError(MercuryApiError):
+    """The driver lookup got a non-2xx answer (other than 404, which means "no
+    driver"). ``retryable``: Mercury may answer later (401, 403, 408, 429,
+    5xx); otherwise it rejected this request (any other 4xx) and retrying
+    won't help.
+    """
+
+    def __init__(self, message: str, *, status: int, retryable: bool) -> None:
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable
+
+
 class _HttpSend(Protocol):
     """An HTTP call with a JSON body -- injectable for tests."""
 
@@ -525,7 +538,13 @@ class MercuryClient:
                 return []
             if status < 200 or status >= 300:
                 _log.error("mercury driver lookup failed", extra={"status": status})
-                raise MercuryApiError(f"Mercury driver lookup returned HTTP {status}")
+                raise MercuryLookupError(
+                    f"Mercury driver lookup returned HTTP {status}",
+                    status=status,
+                    # 401/403 are our credentials or access, not this
+                    # document: worth retrying while they are put right.
+                    retryable=_retryable(status) or status in (401, 403),
+                )
             payload = json.loads(raw.decode("utf-8")) if raw.strip() else None
             if isinstance(payload, dict) and isinstance(payload.get("items"), list):
                 payload = payload["items"]

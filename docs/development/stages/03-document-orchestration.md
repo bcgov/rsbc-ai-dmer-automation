@@ -179,6 +179,16 @@ failed) and `reason_code` `<activity>:<error>` (e.g. `NormalizeDmer:RETRIES_EXHA
 orchestration then ends. A corrupt or missing active `rules.json` is retried (it isn't the
 document's fault) and logged at ERROR each time for alerting.
 
+**DriverLookup has its own, longer retry policy**, because it calls Mercury, whose outages last
+minutes (02:50–03:32 UTC on 2026-12-10), far longer than the general policy's ~1 minute. The starter
+passes it as `driver_lookup_retry` from `ORCHESTRATION_DRIVER_LOOKUP_RETRY_INTERVAL_SECONDS` /
+`ORCHESTRATION_DRIVER_LOOKUP_RETRY_MAX_ATTEMPTS` (defaults 300 s, 10 attempts: about 45 minutes).
+Only a Mercury answer that may change is retried (timeouts, 401, 403, 408, 429, 5xx); any other 4xx
+means Mercury rejected the lookup itself, and the activity returns it as poison
+(`DriverLookup:DriverLookupMercuryRejectedError`). An orchestration whose input has no
+`driver_lookup_retry` (started before it existed) uses the general policy, so its replay schedules
+the same retries as before.
+
 - Driver not resolvable (Driver Lookup: no readable licence, no match, or ambiguous match) → the
   activity routes the document to `MANUAL_REVIEW` (I-12) and the orchestrator ends **without**
   publishing to `driver-decision`; a document with no `driver_key` can never join a driver batch.
@@ -198,6 +208,7 @@ fully-parallel stage — everything after this point is serialized per driver.
 | `AzureWebJobsStorage` / task hub storage account | Durable Functions history/control-queue storage — separate from `dmer_common`'s own storage client. |
 | `SERVICE_BUS_NAMESPACE_FQDN`, `DMER_EXTRACTED_QUEUE`, `DRIVER_DECISION_QUEUE` | See `../message-contracts.md`. `DRIVER_DECISION_QUEUE` defaults to `driver-decision`. |
 | `ORCHESTRATION_RETRY_FIRST_INTERVAL_SECONDS`, `ORCHESTRATION_RETRY_MAX_ATTEMPTS` | Activity retry policy (defaults 30 s, 3 attempts); read by the starter and passed in the orchestration input. |
+| `ORCHESTRATION_DRIVER_LOOKUP_RETRY_INTERVAL_SECONDS`, `ORCHESTRATION_DRIVER_LOOKUP_RETRY_MAX_ATTEMPTS` | DriverLookup's retry policy (defaults 300 s, 10 attempts), so a Mercury outage of up to ~45 minutes is ridden out; passed in the orchestration input the same way. |
 | `MERCURY_DRIVER_LICENCE_API_BASE_URL` + `MERCURY_AUTH_TOKEN_URL` + `MERCURY_API_KEY` | Driver Lookup's `POST drivers/lookup` call (`POST {base}/lookup`, body `{"driverLicenceNumber": ...}`), with a bearer token bought with the key (see [Ingest](01-ingest.md#configuration--environment-variables)); shared with [Decision Gateway](07-decision-gateway.md). Dev: `https://func-mock-mercury-api-dev.azurewebsites.net/api/mercury/drivers`. |
 | `MERCURY_COUNTED_DOCUMENT_TYPES` | Comma-separated `document_type`s counted toward `expected_document_count`; default `DMER`. |
 | `MERCURY_WAITING_DOCUMENT_STATUSES` | Comma-separated `document_status`es that mean a document is still waiting (counted); default `Uploaded`. |

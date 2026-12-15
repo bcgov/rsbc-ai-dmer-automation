@@ -18,7 +18,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from dmer_common import mercury_client as client_module
 from dmer_common.config import MercurySettings
-from dmer_common.mercury_client import MercuryApiError, MercuryClient
+from dmer_common.mercury_client import (
+    MercuryApiError,
+    MercuryClient,
+    MercuryLookupError,
+)
 
 SECRET_KEY = "super-secret-mercury-key"  # pragma: allowlist secret
 
@@ -566,6 +570,21 @@ def test_driver_lookup_server_error_raises():
     client, _ = _driver_client(500, {"error": "boom"})
     with pytest.raises(MercuryApiError):
         client.get_driver_by_licence(LICENCE)
+
+
+@pytest.mark.parametrize(
+    ("status", "retryable"),
+    [(503, True), (429, True), (403, True), (400, False)],
+)
+def test_driver_lookup_error_says_whether_it_is_retryable(
+    status, retryable, monkeypatch
+):
+    monkeypatch.setattr("time.sleep", lambda _s: None)  # skip retry backoff
+    client, _ = _driver_client(status, {"error": "x"})
+    with pytest.raises(MercuryLookupError) as error:
+        client.get_driver_by_licence(LICENCE)
+    assert error.value.status == status
+    assert error.value.retryable is retryable
 
 
 def test_driver_lookup_never_logs_the_licence_or_key(caplog):

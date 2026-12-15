@@ -9,6 +9,6 @@ is returned so callers don't depend on the raw SDK response shape.
 
 from __future__ import annotations
 
-from .client import DIResult, DocumentIntelligenceClient
+from .client import DIAnalyzeTimeoutError, DIResult, DocumentIntelligenceClient
 
-__all__ = ["DIResult", "DocumentIntelligenceClient"]
+__all__ = ["DIAnalyzeTimeoutError", "DIResult", "DocumentIntelligenceClient"]

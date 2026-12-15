@@ -16,6 +16,7 @@ DOCUMENT_ID = "123e4567-e89b-12d3-a456-426655440000"
 DOCUMENT_GUID = "258a9a03-ee50-4363-8519-ae546fab4add"
 DRIVER_KEY = "74f5a6ce-575a-4689-a553-99f50c24ca15"
 BLOB_URL = "https://rsbcstorage.blob.core.windows.net/extracted-dmer/doc.json"
+DRIVER_LOOKUP_RETRY = {"first_retry_interval_ms": 300_000, "max_attempts": 10}
 
 
 def _envelope(**overrides) -> bytes:
@@ -55,6 +56,7 @@ def test_parses_envelope_into_orchestration_input():
         "driver_key": DRIVER_KEY,
         "extracted_blob_url": BLOB_URL,
         "retry": {"first_retry_interval_ms": 30_000, "max_attempts": 3},
+        "driver_lookup_retry": DRIVER_LOOKUP_RETRY,
     }
 
 
@@ -65,6 +67,16 @@ def test_retry_settings_come_from_the_environment(monkeypatch):
     assert orchestration_input["retry"] == {
         "first_retry_interval_ms": 2500,
         "max_attempts": 5,
+    }
+
+
+def test_driver_lookup_retry_settings_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("ORCHESTRATION_DRIVER_LOOKUP_RETRY_INTERVAL_SECONDS", "120")
+    monkeypatch.setenv("ORCHESTRATION_DRIVER_LOOKUP_RETRY_MAX_ATTEMPTS", "20")
+    _, orchestration_input = fa._parse_trigger_message(_envelope())
+    assert orchestration_input["driver_lookup_retry"] == {
+        "first_retry_interval_ms": 120_000,
+        "max_attempts": 20,
     }
 
 
@@ -99,6 +111,7 @@ def test_no_existing_instance_starts_a_new_one():
             "driver_key": DRIVER_KEY,
             "extracted_blob_url": BLOB_URL,
             "retry": {"first_retry_interval_ms": 30_000, "max_attempts": 3},
+            "driver_lookup_retry": DRIVER_LOOKUP_RETRY,
         },
     )
 

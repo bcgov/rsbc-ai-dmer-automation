@@ -123,7 +123,7 @@ def reconstruct(
     )
     with failure_step(FailureCode.LLM_CALL_FAILED):
         raw_text = client.complete(
-            messages, max_completion_tokens=MAX_COMPLETION_TOKENS
+            messages, purpose="extraction", max_completion_tokens=MAX_COMPLETION_TOKENS
         )
     # Unparseable or schema-violating output is the model's fault, not the call's.
     with failure_step(FailureCode.LLM_OUTPUT_INVALID):

@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 from dmer_common.config import OpenAISettings
@@ -33,11 +34,13 @@ class _Message:
 class _Choice:
     def __init__(self, content: str) -> None:
         self.message = _Message(content)
+        self.finish_reason = "stop"
 
 
 class _Response:
-    def __init__(self, content: str) -> None:
+    def __init__(self, content: str, usage=None) -> None:
         self.choices = [_Choice(content)]
+        self.usage = usage
 
 
 class _FakeCompletions:
@@ -49,7 +52,7 @@ class _FakeCompletions:
         if self._outer.fail_times > 0:
             self._outer.fail_times -= 1
             raise RuntimeError("transient openai error")
-        return _Response("reconstructed json")
+        return _Response("reconstructed json", self._outer.usage)
 
 
 class _FakeChat:
@@ -58,8 +61,9 @@ class _FakeChat:
 
 
 class _FakeSdkClient:
-    def __init__(self, *, fail_times: int = 0) -> None:
+    def __init__(self, *, fail_times: int = 0, usage=None) -> None:
         self.fail_times = fail_times
+        self.usage = usage
         self.calls: list[dict] = []
         self.chat = _FakeChat(self)
 
@@ -98,10 +102,57 @@ def test_api_key_is_never_logged(monkeypatch):
     # THEN the emitted JSON contains neither the API key nor the message content
     logged = buffer.getvalue()
     assert SECRET_KEY not in logged
-    record = json.loads(logged.strip().splitlines()[-1])
+    records = [json.loads(line) for line in logged.strip().splitlines()]
+    (record,) = [r for r in records if r["message"] == "requesting completion"]
     assert record["model"] == "gpt-5.1"
     assert record["message_count"] == 1
     assert "secret prompt" not in logged
+
+
+def _logged_records(sdk, **complete_kwargs) -> list[dict]:
+    buffer = io.StringIO()
+    handler = client_module._log.handlers[0]
+    handler.setStream(buffer)
+    client = OpenAIClient(settings=SETTINGS, sdk_client=sdk)
+    client.complete([{"role": "user", "content": "secret prompt"}], **complete_kwargs)
+    logged = buffer.getvalue()
+    assert "secret prompt" not in logged and "reconstructed json" not in logged
+    return [json.loads(line) for line in logged.strip().splitlines()]
+
+
+def test_token_usage_is_logged_per_call():
+    # GIVEN the service reports usage on the response
+    sdk = _FakeSdkClient(
+        usage=SimpleNamespace(
+            prompt_tokens=19000,
+            completion_tokens=2500,
+            total_tokens=21500,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=1024),
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=0),
+        )
+    )
+    # WHEN a completion is made for a named step
+    records = _logged_records(sdk, purpose="extraction")
+    # THEN one usage record carries the counts and the step, never content
+    (usage,) = [r for r in records if r["message"] == "completion usage"]
+    assert usage["purpose"] == "extraction"
+    assert usage["model"] == "gpt-5.1"
+    assert usage["prompt_tokens"] == 19000
+    assert usage["completion_tokens"] == 2500
+    assert usage["total_tokens"] == 21500
+    assert usage["cached_tokens"] == 1024
+    assert usage["reasoning_tokens"] == 0
+    assert usage["finish_reason"] == "stop"
+    assert isinstance(usage["duration_ms"], int)
+    # AND purpose is not sent to the service
+    assert "purpose" not in sdk.calls[0]
+
+
+def test_missing_usage_does_not_fail_the_call():
+    # GIVEN a response without usage
+    records = _logged_records(_FakeSdkClient())
+    (usage,) = [r for r in records if r["message"] == "completion usage"]
+    assert usage["prompt_tokens"] is None and usage["total_tokens"] is None
 
 
 def test_settings_default_from_config(monkeypatch):
