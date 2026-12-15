@@ -290,8 +290,8 @@ they share the queue.
 - **What stays shared:** the image, identity, settings and grants, and the custom model. The
   extra apps send their one custom-model call per DMER to the shared account
   (`DOC_INTELLIGENCE_CUSTOM_ENDPOINT`), so the model is **not** copied to the new accounts.
-- **Per app:** `diProcessorMinReplicas` and `diProcessorMaxReplicas` apply to each app. 3 shards ×
-  6 replicas is 18 replicas, about 12,000 DMERs a day.
+- **Per app:** `diProcessorMinReplicas` and `diProcessorMaxReplicas` apply to each app. PROD: 3
+  shards × 5 replicas is 15 replicas, about 10,000 DMERs a day.
 - **Needs an image with `DOC_INTELLIGENCE_CUSTOM_ENDPOINT`.** An older image ignores the setting,
   and the extra apps' custom-model call fails on their own accounts. Set `diProcessorImage` to a
   tag built from the commit that adds the setting.
@@ -306,8 +306,11 @@ they share the queue.
      (2 vCores, 8 GiB, no CPU credits to run out). If the server is still Burstable `Standard_B2s`,
      `core` resizes it, and the server **restarts** for a few minutes. That is one more reason to
      deploy with intake off.
-2. **Check the downstream quotas:** the AI Hub's GPT-5.1 tokens-per-minute quota (about 350,000
-   tokens a minute at 12,000 DMERs a day), and the load agreed with the Mercury team.
+2. **Check the downstream quotas:**
+   - the AI Hub's GPT-5.1 tokens-per-minute quota: at roughly 42,000 tokens per DMER, 15 replicas
+     need about 295,000 tokens a minute, against a PROD quota of 300,000. Raise
+     `diProcessorMaxReplicas` only after the quota is raised (18 replicas need about 350,000);
+   - the load agreed with the Mercury team.
 3. **Set the image first.** Once `di_processor` has been run, the `core` step deploys the
    container apps too. So `core` creates the extra apps, and moves the first app to
    `diProcessorImage`, in the same deployment as the new accounts. Push the new image and set its
