@@ -81,6 +81,9 @@ param diProcessorImage = env.containerApps.diProcessorImage
 param diProcessorMinReplicas = env.containerApps.diProcessorMinReplicas
 param diProcessorMaxReplicas = env.containerApps.diProcessorMaxReplicas
 param diProcessorOcrConcurrency = env.containerApps.diProcessorOcrConcurrency
+// Extra di-processor apps, each OCRing against its own Document Intelligence
+// account (main.bicep diProcessorShards); absent = 1.
+param diProcessorShards = env.containerApps.?diProcessorShards ?? 1
 param containerRegistryServer = env.containerApps.registry.server
 param logAnalyticsWorkspaceId = ids.logAnalyticsId
 param diCustomModelId = env.documentIntelligence.customModelId

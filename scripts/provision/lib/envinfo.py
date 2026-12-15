@@ -110,6 +110,17 @@ def main() -> int:
     for key, name in funcs.items():
         values[f"FUNC_{key}"] = name
     values["FUNC_APPS"] = " ".join(funcs.values())
+    # Every di-processor app: the first, then one per extra shard (main.bicep
+    # diProcessorShards), each OCRing against its own Document Intelligence
+    # account.
+    shards = int(cfg["containerApps"].get("diProcessorShards", 1))
+    values["DI_CONTAINER_APPS"] = " ".join(
+        [values["DI_CONTAINER_APP"]]
+        + [resource_name("ca", f"di-proc{n}", env, inst) for n in range(2, shards + 1)]
+    )
+    values["DOC_INTEL_SHARDS"] = " ".join(
+        resource_name("di", f"ocr{n}", env, inst) for n in range(2, shards + 1)
+    )
 
     for key, value in values.items():
         print(f"{key}={shlex.quote(str(value))}")

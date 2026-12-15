@@ -72,8 +72,9 @@
     },
     "diProcessorImage": "crrsbcdmersharedtools001.azurecr.io/di-processor:0.1.16",
     "diProcessorMinReplicas": 0,
-    "_throughput": "Throughput is capped by Document Intelligence's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls of ~2 s, so DI calls/s ~ maxReplicas x ocrConcurrency / 2. PROD 3 x 5 ~ 7.5/s (about 115 DMERs/hour: higher concurrency shortens only the OCR part of each DMER). ocrConcurrency 0 = the code default (8).",
-    "diProcessorMaxReplicas": 3,
+    "_throughput": "Throughput is capped by each Document Intelligence account's analyze limit (S0: 15 calls/s, not raised): each DMER is ~110-135 OCR tile calls, and one replica averages ~1 call/s (bursts of ~ocrConcurrency / 2 s while it OCRs). Measured 2026-12-11: ~28 DMERs/hour per replica. diProcessorShards apps (each OCRing against its own account, all on dmer-raw) x diProcessorMaxReplicas each: 3 x 6 = 18 replicas ~ 500 DMERs/hour, ~12,000/day, ~6 calls/s per account. ocrConcurrency 0 = the code default (8).",
+    "diProcessorShards": 3,
+    "diProcessorMaxReplicas": 6,
     "diProcessorOcrConcurrency": 5
   },
   "openAi": {

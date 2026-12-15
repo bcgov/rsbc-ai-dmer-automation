@@ -43,7 +43,15 @@ class Settings:
     blob_account_url:
         Blob storage account URL (``https://<account>.blob.core.windows.net``).
     doc_intelligence_endpoint:
-        Document Intelligence private-endpoint URL (Managed Identity).
+        Document Intelligence private-endpoint URL (Managed Identity). The OCR
+        tile calls (``prebuilt-read``) go here.
+    doc_intelligence_custom_endpoint:
+        Optional Document Intelligence endpoint for the custom-model call
+        (``DOC_INTELLIGENCE_CUSTOM_ENDPOINT``); unset uses
+        ``doc_intelligence_endpoint``. Set on the extra di-processor apps that
+        each OCR against their own DI resource (to stay under one resource's
+        analyze-rate limit), so the custom model stays trained on one resource
+        only. That call is one per DMER, against ~130 OCR calls.
     custom_model_id:
         Custom-trained DI model id used for Stage A top-level extraction.
     prompt_version:
@@ -104,6 +112,12 @@ class Settings:
     not_a_dmer_min_confidence: float = 0.95
     doctor_signature_check: bool = True
     max_lock_renewal_seconds: int = 1800
+    doc_intelligence_custom_endpoint: str | None = None
+
+    @property
+    def custom_model_endpoint(self) -> str:
+        """Where the custom-model call goes (see the class docs)."""
+        return self.doc_intelligence_custom_endpoint or self.doc_intelligence_endpoint
 
 
 def _confidence(name: str, default: float) -> float:
@@ -159,5 +173,8 @@ def load_settings() -> Settings:
         doctor_signature_check=_flag("DOCTOR_SIGNATURE_CHECK_ENABLED", True),
         max_lock_renewal_seconds=max(
             60, int(config.get("MAX_LOCK_RENEWAL_SECONDS", "1800") or "1800")
+        ),
+        doc_intelligence_custom_endpoint=(
+            config.get("DOC_INTELLIGENCE_CUSTOM_ENDPOINT") or None
         ),
     )

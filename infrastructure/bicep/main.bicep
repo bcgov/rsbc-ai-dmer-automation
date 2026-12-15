@@ -182,6 +182,11 @@ param diProcessorMaxReplicas int = 10
 @minValue(0)
 param diProcessorOcrConcurrency int = 0
 
+@description('di-processor apps, each with its own Document Intelligence account for OCR, all reading dmer-raw. 1 (default) = the single shared account and app. Each extra shard N adds di-rsbc-dmer-ocrN-<env>-<inst> (with its private endpoint) and ca-rsbc-dmer-di-procN-<env>-<inst>; diProcessorMinReplicas/diProcessorMaxReplicas apply to each app.')
+@minValue(1)
+@maxValue(5)
+param diProcessorShards int = 1
+
 @description('Seconds a di-processor replica being removed (scale-in, new revision) gets after SIGTERM to finish the DMER in hand before it is killed. A DMER takes ~3-4 minutes, so the Consumption maximum (600) is the default; the platform default (30) cut DMERs off mid-extraction.')
 @minValue(0)
 @maxValue(600)
@@ -263,7 +268,10 @@ var deployDiProcessorContainerApp = !empty(containerAppsEnvironmentId)
 // DefaultAzureCredential. Queue / container / health-port names are left to the
 // code defaults (dmer-raw, dmer-extracted, extracted-dmer, 8080). The OpenAI API
 // key is not here: it is a Key Vault secret reference (openAiApiKeySecretUri).
-var diProcessorEnvironmentVariables = concat(
+//
+// DOC_INTELLIGENCE_ENDPOINT is added per app (below): each di-processor app
+// OCRs against its own Document Intelligence account.
+var diProcessorSharedEnvironmentVariables = concat(
   [
     { name: 'APP_CONFIGURATION_ENDPOINT', value: appConfigurationEndpoint }
     { name: 'SERVICE_BUS_NAMESPACE_FQDN', value: serviceBusNamespace.outputs.fullyQualifiedNamespace }
@@ -273,7 +281,6 @@ var diProcessorEnvironmentVariables = concat(
     // services/di-processor/create-principal.sql); password = Entra token.
     { name: 'POSTGRES_USER', value: diProcessorIdentityName }
     { name: 'BLOB_ACCOUNT_URL', value: storage.outputs.blobEndpoint }
-    { name: 'DOC_INTELLIGENCE_ENDPOINT', value: documentIntelligence.outputs.endpoint }
     { name: 'DI_CUSTOM_MODEL_ID', value: diCustomModelId }
     { name: 'AZURE_CLIENT_ID', value: diProcessorIdentity.outputs.clientId }
     { name: 'AZURE_OPENAI_ENDPOINT', value: openAiEndpoint }
@@ -283,6 +290,20 @@ var diProcessorEnvironmentVariables = concat(
   empty(llmPromptVersion) ? [] : [{ name: 'LLM_PROMPT_VERSION', value: llmPromptVersion }],
   diProcessorOcrConcurrency == 0 ? [] : [{ name: 'OCR_CONCURRENCY', value: string(diProcessorOcrConcurrency) }]
 )
+// The first app: OCR and the custom model on the shared account.
+var diProcessorEnvironmentVariables = concat(diProcessorSharedEnvironmentVariables, [
+  { name: 'DOC_INTELLIGENCE_ENDPOINT', value: documentIntelligence.outputs.endpoint }
+])
+
+// Extra di-processor shards (diProcessorShards > 1): shard N (2, 3, ...) is a
+// Document Intelligence account di-rsbc-dmer-ocrN-<env>-<inst> and a Container
+// App ca-rsbc-dmer-di-procN-<env>-<inst> that OCRs against it. Every app reads
+// the same dmer-raw queue (competing consumers) as the same identity, with the
+// same image and settings; each stays under its own account's analyze-rate
+// limit (S0: 15 calls/s), so N shards give N times the OCR capacity. The
+// custom-model call (one per DMER) still goes to the shared account
+// (DOC_INTELLIGENCE_CUSTOM_ENDPOINT), so the model is trained there only.
+var diProcessorExtraShards = range(2, diProcessorShards - 1)
 
 // ---------------------------------------------------------------------------
 // 1. Managed Identity
@@ -318,6 +339,25 @@ module documentIntelligence 'modules/ai/document-intelligence.bicep' = {
     disableLocalAuth: disableLocalAuthDocumentIntelligence
   }
 }
+
+// One more account per extra di-processor shard (see diProcessorExtraShards):
+// OCR (prebuilt-read) only, so no custom model is trained on them.
+module documentIntelligenceShards 'modules/ai/document-intelligence.bicep' = [
+  for shard in diProcessorExtraShards: {
+    name: '${deployment().name}-docint-ocr${shard}'
+    params: {
+      name: resourceName('di', 'ocr${shard}', environment, instance)
+      location: location
+      tags: sharedTags
+      skuName: documentIntelligenceSku
+      userAssignedIdentityId: diProcessorIdentity.outputs.id
+      privateEndpointSubnetId: privateEndpointSubnetId
+      privateDnsZoneResourceIdCognitiveServices: privateDnsZoneIdCognitiveServices
+      privateEndpointName: resourceName('pe-di', 'ocr${shard}', environment, instance)
+      disableLocalAuth: disableLocalAuthDocumentIntelligence
+    }
+  }
+]
 
 // ---------------------------------------------------------------------------
 // 3. Storage Account (+ blob containers)
@@ -407,6 +447,28 @@ resource diProcessorCognitiveServicesUser 'Microsoft.Authorization/roleAssignmen
   }
 }
 
+resource documentIntelligenceShardsExisting 'Microsoft.CognitiveServices/accounts@2024-10-01' existing = [
+  for shard in diProcessorExtraShards: {
+    name: resourceName('di', 'ocr${shard}', environment, instance)
+    dependsOn: [
+      documentIntelligenceShards
+    ]
+  }
+]
+
+@description('Lets id-rsbc-dmer-di-processor call each extra shard\'s Document Intelligence account (OCR).')
+resource diProcessorShardCognitiveServicesUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for (shard, i) in diProcessorExtraShards: {
+    name: guid(documentIntelligenceShardsExisting[i].id, diProcessorIdentityName, cognitiveServicesUserRoleId)
+    scope: documentIntelligenceShardsExisting[i]
+    properties: {
+      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', cognitiveServicesUserRoleId)
+      principalId: diProcessorIdentity.outputs.principalId
+      principalType: 'ServicePrincipal'
+    }
+  }
+]
+
 @description('Lets id-rsbc-dmer-di-processor read the source DMER from the raw container (read-only, container-scoped).')
 resource diProcessorRawBlobDataReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(rawContainerExisting.id, diProcessorIdentityName, storageBlobDataReaderRoleId)
@@ -474,6 +536,41 @@ module diProcessorContainerApp 'modules/compute/container-app.bicep' = if (deplo
     openAiApiKeySecretUri: openAiApiKeySecretUri
   }
 }
+
+// The extra shards' apps: identical to the first except for their own
+// Document Intelligence account for OCR. Each scales on dmer-raw on its own,
+// so with N apps up to N x maxReplicas replicas run while the queue is deep.
+// Same identity: every grant above (blob, Service Bus, Key Vault, AcrPull,
+// Postgres role) already covers them.
+module diProcessorShardContainerApps 'modules/compute/container-app.bicep' = [
+  for (shard, i) in diProcessorExtraShards: if (deployDiProcessorContainerApp) {
+    name: '${deployment().name}-ca-di-processor-${shard}'
+    params: {
+      name: resourceName('ca', 'di-proc${shard}', environment, instance)
+      location: location
+      tags: sharedTags
+      containerAppsEnvironmentId: containerAppsEnvironmentId
+      userAssignedIdentityId: diProcessorIdentity.outputs.id
+      image: diProcessorImage
+      registryServer: containerRegistryServer
+      serviceBusNamespaceFqdn: serviceBusNamespace.outputs.fullyQualifiedNamespace
+      scaleQueueName: 'dmer-raw'
+      scaleMessageCount: diProcessorScaleMessageCount
+      minReplicas: diProcessorMinReplicas
+      maxReplicas: diProcessorMaxReplicas
+      terminationGracePeriodSeconds: diProcessorTerminationGracePeriodSeconds
+      logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
+      environmentVariables: concat(diProcessorSharedEnvironmentVariables, [
+        { name: 'DOC_INTELLIGENCE_ENDPOINT', value: documentIntelligenceShards[i].outputs.endpoint }
+        { name: 'DOC_INTELLIGENCE_CUSTOM_ENDPOINT', value: documentIntelligence.outputs.endpoint }
+      ])
+      openAiApiKeySecretUri: openAiApiKeySecretUri
+    }
+    dependsOn: [
+      diProcessorShardCognitiveServicesUser
+    ]
+  }
+]
 
 // ---------------------------------------------------------------------------
 // 6. Service Bus
@@ -710,3 +807,6 @@ output postgresDatabaseName string = postgresDatabase.outputs.name
 
 @description('Name of the di-processor Container App, or empty when not deployed by this template (no Container Apps Environment ID supplied).')
 output diProcessorContainerAppName string = diProcessorContainerApp.?outputs.name ?? ''
+
+@description('Names of the extra shards\' Document Intelligence accounts (empty with diProcessorShards 1).')
+output documentIntelligenceShardNames array = [for (shard, i) in diProcessorExtraShards: documentIntelligenceShards[i].outputs.name]

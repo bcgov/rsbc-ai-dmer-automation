@@ -275,6 +275,71 @@ secure deployment parameters.
   migration later run by a different engineer must be followed by re-running `database`, so the
   apps' grants cover the new tables.
 
+## More extraction capacity: di-processor shards
+
+One Document Intelligence account allows 15 analyze calls a second (S0), which caps extraction at
+roughly 4,000 DMERs a day. `containerApps.diProcessorShards` in `environment.json` adds more
+di-processor apps, each doing its OCR against its own account. All of them read `dmer-raw`, so
+they share the queue.
+
+- **What it creates for each extra shard N (2, 3, …):**
+  - an account `di-rsbc-dmer-ocrN-<env>-<inst>`, with its private endpoint
+    `pe-di-rsbc-dmer-ocrN-<env>-<inst>`;
+  - Cognitive Services User on that account for the di-processor identity;
+  - an app `ca-rsbc-dmer-di-procN-<env>-<inst>`.
+- **What stays shared:** the image, identity, settings and grants, and the custom model. The
+  extra apps send their one custom-model call per DMER to the shared account
+  (`DOC_INTELLIGENCE_CUSTOM_ENDPOINT`), so the model is **not** copied to the new accounts.
+- **Per app:** `diProcessorMinReplicas` and `diProcessorMaxReplicas` apply to each app. 3 shards ×
+  6 replicas is 18 replicas, about 12,000 DMERs a day.
+- **Needs an image with `DOC_INTELLIGENCE_CUSTOM_ENDPOINT`.** An older image ignores the setting,
+  and the extra apps' custom-model call fails on their own accounts. Set `diProcessorImage` to a
+  tag built from the commit that adds the setting.
+
+**Before you apply** (PROD: a person runs every step and types `apply` after the what-if):
+1. **Check capacity:**
+   - the private-endpoint subnet has a free address per new account;
+   - the Container Apps environment and its subnet can run every app's maximum replicas at once
+     (shards × `diProcessorMaxReplicas`);
+   - Postgres has the connections for them.
+2. **Check the downstream quotas:** the AI Hub's GPT-5.1 tokens-per-minute quota (about 350,000
+   tokens a minute at 12,000 DMERs a day), and the load agreed with the Mercury team.
+
+3. **Set the image first.** Once `di_processor` has been run, the `core` step deploys the
+   container apps too. So `core` creates the extra apps, and moves the first app to
+   `diProcessorImage`, in the same deployment as the new accounts. Push the new image and set its
+   tag in `environment.json` before running `core`.
+4. **Deploy with an empty queue.** Keep intake off and wait until `dmer-raw` has no active
+   messages. An app at 0 replicas starts only when a message arrives. The platform adds each new
+   account's private DNS record some time after its private endpoint (`reachability` waits up to
+   30 minutes). A message handled
+   before that record exists fails its OCR calls and goes to the dead-letter queue.
+
+**Then run:**
+```bash
+./scripts/provision/provision.sh --env prod --only-step core            # accounts, private endpoints, apps
+# on the jump box: check that the new accounts resolve to private addresses
+./scripts/provision/provision.sh --env prod --only-step reachability
+./scripts/provision/provision.sh --env prod --only-step di_processor    # checks every app has a ready revision
+./scripts/provision/provision.sh --env prod --only-step monitoring      # a throttling alert per account
+```
+Then check that intake (`dmer_poll`) and `TRIGGERS_ENABLED` are still off. Turning them back on is
+a separate, explicit decision.
+
+**Afterwards:**
+- Each account has its own `…-document-intelligence[-ocrN]-throttled` alert.
+- In the logs, every app writes to `ContainerAppConsoleLogs_CL`; the app is in
+  `ContainerAppName_s`.
+
+To go back to one app, set `diProcessorShards` to 1 and re-run `di_processor`. Deployments are
+incremental, so they **don't delete** the extra apps and accounts. Delete the extra apps first,
+then their accounts:
+```bash
+az containerapp delete -g rg-rsbc-dmer-<env> -n ca-rsbc-dmer-di-procN-<env>-<inst>
+az cognitiveservices account delete -g rg-rsbc-dmer-<env> -n di-rsbc-dmer-ocrN-<env>-<inst>
+```
+A deleted account is soft-deleted, so purge it before using its name again.
+
 ## Delete TEST
 
 `./scripts/provision/teardown-test.sh` (TEST only) shows everything it will remove and asks you
@@ -297,7 +362,7 @@ recover it, with its secrets.
 | `database`: "not a Microsoft Entra admin" | Re-run `--only-step core` signed in as yourself; it adds you as an admin |
 | `rules`: registered with a different file | `rules.json` changed: set a new `rules.version` (e.g. `2026-06-12.3`) in `environment.json` |
 | A what-if removes `…/Microsoft.Security/datascanners/StorageDataScanner` from a storage account's `resourceAccessRules` | Microsoft Defender for Storage (Sensitive Data Discovery) added its scanner to the account. Set `defenderForStorage.dataScannerAccess` to `true` in `environment.json` so the templates keep it; don't apply a deployment that removes it |
-| The `…-document-intelligence-throttled` alert fires often, or extractions fail on 429s | Too many Document Intelligence calls at once (S0 allows 15 analyze calls/s). Calls/s ≈ `containerApps.diProcessorMaxReplicas` × `diProcessorOcrConcurrency` ÷ 2: lower one of them in `environment.json` and re-run `--only-step di_processor` |
+| The `…-document-intelligence[-ocrN]-throttled` alert fires often, or extractions fail on 429s | Too many Document Intelligence calls at once on that account (S0 allows 15 analyze calls/s). Each replica averages about 1 call/s, with bursts while it OCRs, so each account takes about `diProcessorMaxReplicas` calls/s. Lower `diProcessorMaxReplicas` or `diProcessorOcrConcurrency` in `environment.json`, or add a shard (`diProcessorShards`), then re-run `--only-step di_processor` |
 | `jumpbox_vm` fails on encryption at host | Register `Microsoft.Compute/EncryptionAtHost` (pre-flight offers to) |
 | A soft-deleted Document Intelligence account blocks `core` | Pre-flight prints the recover and purge commands; choose one |
 | `az network bastion`: "Unable to connect to proxy" / "500 Internal Privoxy Error" | A proxy variable is set in the laptop shell; `unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy` |
