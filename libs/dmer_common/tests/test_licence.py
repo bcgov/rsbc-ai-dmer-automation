@@ -15,8 +15,6 @@ from dmer_common.licence import is_placeholder_licence, normalize_licence
         ("0123 4567", "01234567"),  # OCR/keyed separators stripped
         (" 0123-4567 ", "01234567"),
         ("123.4567", "01234567"),
-        ("0123#4567", "01234567"),  # '#' and ':' are separators too
-        ("0123:4567", "01234567"),
     ],
 )
 def test_valid_licences_normalize_to_8_digits(raw, expected):
@@ -30,6 +28,8 @@ def test_valid_licences_normalize_to_8_digits(raw, expected):
         ("DL#:01234567", "01234567"),  # the form's printed label read with it
         (":01234567", "01234567"),
         ("01234567:", "01234567"),
+        ("#01234567", "01234567"),
+        (" :# 01234567 #: ", "01234567"),
         # Other spellings of the label.
         ("DL 1234567", "01234567"),
         ("DL: 01234567", "01234567"),
@@ -58,6 +58,9 @@ def test_label_and_punctuation_around_a_licence_are_stripped(raw, expected):
         "Licence 01234567",  # only the DL label is recognized
         "DL#:01234567 x",
         "DL#:0123*4567",  # other symbols still invalid
+        "DL#:0123#4567",  # ':' / '#' only stripped around the number
+        "0123:4567",
+        ":0123:4567",
     ],
 )
 def test_label_stripping_never_guesses(raw):
@@ -87,6 +90,7 @@ def test_seven_and_padded_eight_are_the_same_driver():
         "O1234567",  # letter O is not coerced to 0
         "0123456l",  # letter l is not coerced to 1
         "DL01234567",
+        "0123#4567",  # '#' between digits: may be a misread digit
         "0123*4567",  # unexpected symbol
         "00000000",  # Mercury's placeholder for an unmapped DMER
         "0000-0000",
