@@ -18,7 +18,7 @@
 // - Outbox Publisher: a Mercury write FAILED (once per row -- a person
 //   resolves it in Mercury);
 // - Reconciliation Sweeper: outbox backlog past SLA; a stuck driver
-//   evaluation; a stalled document routed to manual review;
+//   evaluation given up on; a stalled document routed to manual review;
 // - Daily reconciliation report: documents unaccounted for; the report not
 //   run; manual reviews / fallback outcomes / stage p95 above their baseline;
 // - Function invocation failures.
@@ -26,6 +26,23 @@
 // The external Azure OpenAI gateway (AI Hub) is not ours to put a metric
 // alert on, and normalization doesn't log its 429s, so its throttling shows
 // only as normalization failures (manual reviews, stage p95).
+//
+// How often a rule notifies (one incident must not mean an email every
+// evaluation):
+// - metric alerts, and the log alerts on a condition that lasts (a failure
+//   rate, a backlog, the report missing) are stateful: one notification when
+//   the rule fires, one when it resolves;
+// - the log alerts on a one-off event (a dead letter for triage, a failed
+//   Mercury write, a stalled document or driver evaluation given up on,
+//   unaccounted documents) are stateless,
+//   so a new event fires again, but notify at most once an hour per rule
+//   (muteActionsDuration). Muted firings still show in the portal.
+// Rules named in portalOnlyAlerts fire into the portal without notifying.
+//
+// Application Insights creates a "Failure Anomalies - <component>" smart
+// detector rule for every component, notifying the subscription's Monitoring
+// Contributor/Reader roles. It overlaps function-failures, so the components
+// in failureAnomaliesAppInsightsIds get that rule redeclared disabled.
 
 @description('Target environment: dev | test | prod')
 param environment string
@@ -75,7 +92,19 @@ param stageP95SecondsThreshold int = 900
 @description('Failed function invocations per app in 15 minutes above which to alert.')
 param functionFailureThreshold int = 5
 
+@description('Rules (by short name, e.g. dead-letter) that fire into the portal without notifying the Action Group.')
+param portalOnlyAlerts array = [
+  'dead-letter'
+  'dlq-retrying'
+]
+
+@description('Resource IDs of the Application Insights components whose "Failure Anomalies" smart detector rule to disable (it overlaps function-failures). Empty: those rules are left as they are.')
+param failureAnomaliesAppInsightsIds array = []
+
 var actionGroupIds = [actionGroup.id]
+
+// How long a stateless log alert stays quiet after notifying.
+var eventAlertMute = 'PT1H'
 
 resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: 'ag-${namePrefix}-pipeline'
@@ -222,11 +251,9 @@ resource metricAlertRules 'Microsoft.Insights/metricAlerts@2018-03-01' = [
         ]
       }
       autoMitigate: true
-      actions: [
-        for id in actionGroupIds: {
-          actionGroupId: id
-        }
-      ]
+      actions: contains(portalOnlyAlerts, alert.name)
+        ? []
+        : map(actionGroupIds, id => { actionGroupId: id })
     }
   }
 ]
@@ -240,6 +267,7 @@ var report = 'AppTraces | where Message has "daily reconciliation report" | exte
 var logAlerts = [
   {
     name: 'dlq-needs-triage'
+    stateful: false
     description: 'The DLQ Drain sent a document to MANUAL_REVIEW for a person: a logical error, an unknown reason, or retries used up. No decision was made.'
     severity: 2
     query: '${drained} | where tostring(j.failure_category) == "UNKNOWN"'
@@ -250,6 +278,7 @@ var logAlerts = [
   }
   {
     name: 'dlq-retrying'
+    stateful: true
     description: 'The DLQ Drain is retrying dead letters (TRANSIENT/PROCESSING): a dependency or our infrastructure is failing. A cluster means a systemic problem.'
     severity: 3
     query: '${drained} | where tostring(j.failure_category) in ("TRANSIENT", "PROCESSING")'
@@ -260,6 +289,7 @@ var logAlerts = [
   }
   {
     name: 'outbox-write-failed'
+    stateful: false
     description: 'Mercury rejected an outcome write, or it ran out of attempts: the row is FAILED. A person resolves it in Mercury (docs/operations/runbook.md).'
     severity: 1
     query: 'AppTraces | where Message has "outbox row failed permanently" | extend j = parse_json(Message) | where tostring(j.message) == "outbox row failed permanently"'
@@ -270,6 +300,7 @@ var logAlerts = [
   }
   {
     name: 'outbox-backlog'
+    stateful: true
     description: 'Outcome writes are waiting past the SLA or being retried many times: Mercury is unavailable or rejecting. The no-lost-outcome guarantee is at risk.'
     severity: 1
     query: 'AppTraces | where Message has "mercury outbox backlog" | extend j = parse_json(Message) | where tostring(j.message) == "mercury outbox backlog"'
@@ -280,9 +311,13 @@ var logAlerts = [
   }
   {
     name: 'driver-evaluation-stuck'
-    description: 'A driver evaluation was stuck in WAITING past the SLA after a sweeper pass (re-signalled, or not when its budget is used up).'
-    severity: 3
-    query: 'AppTraces | where Message has "stale driver evaluation" | extend j = parse_json(Message) | where tostring(j.message) startswith "stale driver evaluation"'
+    // A give-up, not a re-signal: the sweeper re-signals a stuck evaluation
+    // itself (every driver SLA, up to max_republish times), which often
+    // decides it; a person is needed only once it gives up.
+    stateful: false
+    description: 'The sweeper gave up on a driver evaluation stuck past the SLA after its re-signals: the driver\'s documents went to MANUAL_REVIEW and error outcomes were queued for Mercury.'
+    severity: 2
+    query: 'AppTraces | where Message has "stale driver evaluation given up" | extend j = parse_json(Message) | where tostring(j.message) startswith "stale driver evaluation given up"'
     operator: 'GreaterThan'
     threshold: 0
     window: 'PT15M'
@@ -290,6 +325,7 @@ var logAlerts = [
   }
   {
     name: 'stalled-document-manual-review'
+    stateful: false
     description: 'The sweeper gave up re-publishing a stalled document and routed it to MANUAL_REVIEW.'
     severity: 2
     query: 'AppTraces | where Message has "stalled document routed to manual review" | extend j = parse_json(Message) | where tostring(j.message) == "stalled document routed to manual review"'
@@ -300,6 +336,7 @@ var logAlerts = [
   }
   {
     name: 'reconciliation-unaccounted'
+    stateful: false
     description: 'The daily reconciliation report found documents in Mercury\'s DPS queue not accounted for (or could not read the whole queue). The report is in the reconciliation-reports container.'
     severity: 1
     query: '${report} | where toint(j.unaccounted) > 0 or tostring(j.mercury_read_complete) == "false"'
@@ -310,6 +347,7 @@ var logAlerts = [
   }
   {
     name: 'reconciliation-not-run'
+    stateful: true
     description: 'No daily reconciliation report in the last day -- the evidence the no-lost-outcome guarantee holds is missing.'
     severity: 2
     query: report
@@ -320,6 +358,7 @@ var logAlerts = [
   }
   {
     name: 'manual-review-rate'
+    stateful: true
     description: 'More documents went to MANUAL_REVIEW in a day than the baseline: a model or input-quality regression.'
     severity: 3
     query: '${report} | where toint(j.manual_review_24h) > ${manualReviewDailyThreshold}'
@@ -330,6 +369,7 @@ var logAlerts = [
   }
   {
     name: 'fallback-rate'
+    stateful: true
     description: 'More fallback outcomes (AI could not process) were queued in a day than the baseline.'
     severity: 3
     query: '${report} | where toint(j.fallbacks_24h) > ${fallbackDailyThreshold}'
@@ -340,6 +380,7 @@ var logAlerts = [
   }
   {
     name: 'stage-p95'
+    stateful: true
     description: 'A stage\'s p95 duration over the day is beyond the budget: capacity or quota pressure (including the external OpenAI gateway).'
     severity: 3
     query: '${report} | extend p = j.stage_p95_seconds | mv-expand bagexpansion=array p | where todouble(p[1]) > ${stageP95SecondsThreshold}'
@@ -350,6 +391,7 @@ var logAlerts = [
   }
   {
     name: 'function-failures'
+    stateful: true
     description: 'Function invocations failing on a pipeline app.'
     severity: 2
     query: 'AppRequests | where Success == false | summarize failures = count() by AppRoleName | where failures > ${functionFailureThreshold}'
@@ -365,33 +407,68 @@ resource logAlertRules 'Microsoft.Insights/scheduledQueryRules@2022-06-15' = [
     name: '${namePrefix}-${alert.name}'
     location: location
     tags: tags
-    properties: {
-      displayName: '${namePrefix}-${alert.name}'
-      description: alert.description
-      severity: alert.severity
-      enabled: enabled
-      scopes: [
-        logAnalyticsWorkspaceId
-      ]
-      evaluationFrequency: alert.frequency
-      windowSize: alert.window
-      criteria: {
-        allOf: [
-          {
-            query: alert.query
-            timeAggregation: 'Count'
-            operator: alert.operator
-            threshold: alert.threshold
-            failingPeriods: {
-              numberOfEvaluationPeriods: 1
-              minFailingPeriodsToAlert: 1
-            }
-          }
+    properties: union(
+      {
+        displayName: '${namePrefix}-${alert.name}'
+        description: alert.description
+        severity: alert.severity
+        enabled: enabled
+        scopes: [
+          logAnalyticsWorkspaceId
         ]
+        evaluationFrequency: alert.frequency
+        windowSize: alert.window
+        criteria: {
+          allOf: [
+            {
+              query: alert.query
+              timeAggregation: 'Count'
+              operator: alert.operator
+              threshold: alert.threshold
+              failingPeriods: {
+                numberOfEvaluationPeriods: 1
+                minFailingPeriodsToAlert: 1
+              }
+            }
+          ]
+        }
+        // Stateful: notify on fire and on resolve, not every evaluation.
+        autoMitigate: alert.stateful
+        actions: {
+          actionGroups: contains(portalOnlyAlerts, alert.name) ? [] : actionGroupIds
+        }
+      },
+      // Stateless (one-off events): every event fires, notifying at most once
+      // per eventAlertMute. Azure accepts muteActionsDuration only here.
+      alert.stateful ? {} : { muteActionsDuration: eventAlertMute }
+    )
+  }
+]
+
+// ---------------------------------------------------------------------------
+// Application Insights' own "Failure Anomalies" rules, redeclared disabled.
+// The name, detector and scope match the rule Azure created, so this updates
+// it in place; its action group (Application Insights Smart Detection) is
+// left unset, so nothing notifies.
+// ---------------------------------------------------------------------------
+resource failureAnomaliesRules 'Microsoft.AlertsManagement/smartDetectorAlertRules@2021-04-01' = [
+  for componentId in failureAnomaliesAppInsightsIds: {
+    name: 'Failure Anomalies - ${last(split(componentId, '/'))}'
+    location: 'global'
+    tags: tags
+    properties: {
+      description: 'Failure Anomalies notifies you of an unusual rise in the rate of failed HTTP requests or dependency calls. Disabled: the function-failures log alert covers failed invocations.'
+      state: 'Disabled'
+      severity: 'Sev3'
+      frequency: 'PT1M'
+      detector: {
+        id: 'FailureAnomaliesDetector'
       }
-      autoMitigate: false
-      actions: {
-        actionGroups: actionGroupIds
+      scope: [
+        componentId
+      ]
+      actionGroups: {
+        groupIds: []
       }
     }
   }

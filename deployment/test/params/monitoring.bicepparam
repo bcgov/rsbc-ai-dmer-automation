@@ -39,6 +39,8 @@ param serviceBusNamespaceId = ids.serviceBusId
 param postgresServerId = ids.postgresId
 param documentIntelligenceId = ids.documentIntelligenceId
 param documentIntelligenceShardIds = ids.documentIntelligenceShardIds
+param portalOnlyAlerts = env.monitoring.portalOnlyAlerts
+param failureAnomaliesAppInsightsIds = ids.appInsightsIds
 
 param costCenter = env.tags.costCenter
 param owner = env.tags.owner

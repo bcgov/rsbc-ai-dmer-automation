@@ -74,6 +74,13 @@ func environmentIds(env object, namespace string) object => {
     driver: 'func-rsbc-dmer-driver-orchestrator-${env.environment}'
     reliability: 'func-rsbc-dmer-reliability-${env.environment}'
   }
+  // Each Function App's Application Insights component has the app's name.
+  appInsightsIds: [
+    appResourceId(env, 'Microsoft.Insights/components', 'func-rsbc-dmer-intake-processor-${env.environment}')
+    appResourceId(env, 'Microsoft.Insights/components', 'func-rsbc-dmer-workflow-orchestrator-${env.environment}')
+    appResourceId(env, 'Microsoft.Insights/components', 'func-rsbc-dmer-driver-orchestrator-${env.environment}')
+    appResourceId(env, 'Microsoft.Insights/components', 'func-rsbc-dmer-reliability-${env.environment}')
+  ]
   hostingPlanNames: {
     intake: 'asp-rsbc-dmer-intake-processor-${env.environment}-${env.instance}'
     workflow: 'asp-rsbc-dmer-workflow-orchestrator-${env.environment}-${env.instance}'

@@ -67,6 +67,15 @@ param stageP95SecondsThreshold int = 900
 @description('Failed function invocations per app in 15 minutes above which to alert.')
 param functionFailureThreshold int = 5
 
+@description('Alert rules (short names, e.g. dead-letter) that fire into the portal without notifying anyone.')
+param portalOnlyAlerts array = [
+  'dead-letter'
+  'dlq-retrying'
+]
+
+@description('Resource IDs of the pipeline apps\' Application Insights components, whose built-in "Failure Anomalies" rule is disabled (function-failures covers it). Empty: left as they are.')
+param failureAnomaliesAppInsightsIds array = []
+
 @description('Cost center tag value.')
 param costCenter string = 'RSBC'
 
@@ -102,6 +111,8 @@ module alerts 'modules/monitor/alerts.bicep' = {
     fallbackDailyThreshold: fallbackDailyThreshold
     stageP95SecondsThreshold: stageP95SecondsThreshold
     functionFailureThreshold: functionFailureThreshold
+    portalOnlyAlerts: portalOnlyAlerts
+    failureAnomaliesAppInsightsIds: failureAnomaliesAppInsightsIds
   }
 }
 

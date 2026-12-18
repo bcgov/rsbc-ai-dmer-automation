@@ -113,6 +113,8 @@
   },
   "monitoring": {
     "alertsEnabled": true,
+    "_portalOnlyAlerts": "Rules that fire into the portal without emailing. dead-letter duplicates the dlq-* alerts; dlq-retrying is the pipeline recovering by itself (what it can't recover reaches dlq-needs-triage).",
+    "portalOnlyAlerts": ["dead-letter", "dlq-retrying"],
     "_alertEmailAddresses": "Not stored here (the repo is public): provision.sh takes them from the ALERT_EMAIL_ADDRESSES environment variable, comma-separated."
   },
   "jumpbox": {

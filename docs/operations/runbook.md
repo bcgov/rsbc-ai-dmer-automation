@@ -58,10 +58,25 @@ A document went to `MANUAL_REVIEW` without an outcome being sent to Mercury. Fin
 document_id = '<id>' ORDER BY id;` Then either process the DMER by hand in Mercury, or fix the
 cause and re-send the message (`scripts/debug/sb_dlq_resubmit.py`).
 
-### `dlq-retrying` / `driver-evaluation-stuck`
+### `driver-evaluation-stuck`
 
-The system is recovering on its own (bounded retries, re-signals). Watch for a cluster: many in a
-short time means a dependency (DI, the OpenAI gateway, Mercury, PostgreSQL) is failing.
+The sweeper gave up on a driver's batch: it waited past the driver SLA (12 h) with every document
+through the rules, and `max_republish` (3) re-signals didn't decide it (about 48 h in all). Its
+documents are in `MANUAL_REVIEW`, an error outcome is queued for Mercury for each, and the
+evaluation is closed. The re-signals before it don't alert; they show as `TRANSIENT_STALLED` rows
+in `processing_error`.
+
+Find why it never decided: `SELECT id, pipeline_status, updated_at FROM dmer_document WHERE
+driver_key = '<driver_key>';` and the driver orchestrator's logs for the evaluation. Usually
+Mercury still lists another DMER for the driver that never reached the pipeline (not yet uploaded,
+past the daily poll limit, or its file can't be downloaded); otherwise the driver orchestrator was
+failing. Then process the driver's DMERs by hand in Mercury.
+
+### `dlq-retrying` (portal only)
+
+The system is recovering on its own (bounded retries). Not emailed: a dead letter it can't recover
+reaches `dlq-needs-triage`. Watch for a cluster in the portal: many in a short time means a
+dependency (DI, the OpenAI gateway, Mercury, PostgreSQL) is failing.
 
 ### Daily reconciliation report
 
